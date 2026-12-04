@@ -1,0 +1,15 @@
+{{- if .Values.rateLimit.enabled }}
+# Load shedding at the edge (Traefik). Above the limit, extra requests get an
+# immediate 429 instead of queueing in the app, so the app stays below its
+# breaking point and keeps serving the rest fast. Counted per client IP.
+# On EKS the ALB has no Traefik: use an AWS WAF rate-based rule instead.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-ratelimit
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.rateLimit.average }}
+    burst: {{ .Values.rateLimit.burst }}
+{{- end }}

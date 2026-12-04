@@ -104,6 +104,7 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 loadtest/run.sh autoscale             # k6: HPA must scale 2 -> 5 (9 min)
 loadtest/run.sh rollout               # k6: helm upgrade under load must drop 0 requests (3 min)
 loadtest/run.sh breakpoint            # k6: raise req/s until p95 > 500 ms: the real max (~7 min)
+loadtest/run.sh overload              # k6: 2,000 req/s for 2 min, rate limit sheds the excess (~3.5 min)
 scripts/rollback.sh                   # roll back to the last good Helm revision + smoke test
 ```
 
@@ -180,6 +181,7 @@ about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
 | **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Private-only endpoint would need a VPN or runners in the VPC |
 | **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
 | **All actions pinned by commit SHA**, read-only default token, Dependabot | A moved tag cannot inject code into the pipeline; Dependabot keeps pins fresh | SHA pins need the bot to stay current |
+| **Rate limit at the ingress** (Traefik, 800 req/s per IP, below the measured ~1,100 max) | Excess load gets a fast 429 instead of queueing and toppling the pods. Measured: at 2,000 req/s, 0 errors/timeouts vs 36% without it | Per IP only; a wide spike needs a global limit (WAF). The number must be re-measured when the app changes |
 | **Traefik** on kind instead of ingress-nginx | ingress-nginx was retired in March 2026 (no more security fixes) | Differs from the ALB on EKS; the chart handles both |
 | **kube-prometheus-stack** for observability | One install gives Prometheus, Grafana and kube-state-metrics, and the same alert rules work on AMP later | Heavy for a laptop (Grafana needed a 512Mi limit) |
 
@@ -195,9 +197,11 @@ about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
 2. **Alert routing and SLOs**: Alertmanager to PagerDuty/Slack, an availability and
    latency SLO with burn-rate alerts instead of fixed thresholds, persistent metrics
    (AMP or Prometheus with storage), and logs to CloudWatch.
-3. **Node autoscaling** (Karpenter), a higher HPA max, and **rate limiting at the
-   ingress/WAF**. The stress test hit the 5-pod cap at about 575 req/s and broke at
-   about 1,100 req/s, when overloaded pods started failing readiness
+3. **Node autoscaling** (Karpenter), a higher HPA max, and a **global rate limit**
+   (AWS WAF rate rule on the ALB). The stress test hit the 5-pod cap at about
+   575 req/s and broke at about 1,100 req/s. At 2,000 req/s with no limit, only
+   ~444 req/s were served; the per-IP Traefik limit added on kind serves 800 req/s
+   cleanly and answers the rest with 429. Per IP is not enough against many clients
    (docs/proof/loadtest-results.md, docs/aws-path.md §10).
 4. **Supply chain**: sign images with cosign in CI and enforce signatures plus Pod
    Security with an admission policy (Kyverno). Generate an SBOM per image.

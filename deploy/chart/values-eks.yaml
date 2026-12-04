@@ -23,3 +23,7 @@ networkPolicy:
   allowFromCIDRs:
     - 10.0.128.0/20
     - 10.0.144.0/20
+
+# No Traefik on EKS: rate limiting is an AWS WAF rate-based rule on the ALB.
+rateLimit:
+  enabled: false
