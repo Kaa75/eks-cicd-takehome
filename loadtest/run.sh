@@ -53,12 +53,12 @@ case "$PROFILE" in
     k6 >"$PROOF/loadtest-rollout-k6.txt" 2>&1 &
     K6=$!
     sleep 30   # let load settle first
-    SKIP_BUILD=true scripts/deploy.sh "$NEW_TAG" --set serviceMonitor.enabled=true \
+    SKIP_BUILD=true scripts/deploy.sh "$NEW_TAG" \
       >"$PROOF/loadtest-rollout-deploy.txt"
     wait $K6 && RESULT=0 || RESULT=$?
     cat "$PROOF/loadtest-rollout-k6.txt"
     echo "rolled $CUR -> takehome-app:$NEW_TAG, k6 exit code $RESULT"
-    exit $RESULT
+    exit "$RESULT"
     ;;
   *) echo "unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
