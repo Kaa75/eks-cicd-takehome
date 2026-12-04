@@ -1,38 +1,237 @@
 # EKS + CI/CD take-home
 
-Small FastAPI service, deployed to Kubernetes with Helm and shipped by GitHub Actions.
+A small FastAPI service, packaged with a Helm chart and shipped by GitHub Actions.
 Infrastructure for Amazon EKS is written in Terraform.
 
-**Cost option: Option 2 (free).** Everything runs on a local [kind](https://kind.sigs.k8s.io/) cluster,
-on a laptop and inside the GitHub Actions runner. Terraform passes `fmt` and `validate` but is not
-applied. Every AWS-only step is explained in [docs/aws-path.md](docs/aws-path.md).
+**Cost option: Option 2 (free).** Everything runs on [kind](https://kind.sigs.k8s.io/),
+both on a laptop and inside the GitHub Actions runner. Terraform is complete and checked
+in CI (`fmt`, `validate`, `tflint`, `trivy config`) but not applied. Every AWS-only step
+is written up in [docs/aws-path.md](docs/aws-path.md): why it is needed, how to turn it
+on step by step, how to verify it, and what runs on kind meanwhile.
 
-> Work in progress. Sections below are filled in as each part lands.
+Proof of the running system is in [docs/proof/](docs/proof/):
+
+- deploy output: pods, HPA, curl;
+- a rollback demo from CI;
+- stress test results.
 
 ## Repository layout
 
 ```
 app/                service code, unit tests, Dockerfile
-infra/              Terraform: VPC, EKS, ECR, GitHub OIDC roles, app secret
+infra/              Terraform: VPC, EKS, ECR, KMS, GitHub OIDC roles, app secret, budget
 infra/bootstrap/    S3 bucket for remote state (run once)
-deploy/chart/       Helm chart
-.github/workflows/  pull request, deploy and Terraform workflows
-observability/      Prometheus + Grafana on kind: dashboard and alerts
-loadtest/           k6 stress tests
-scripts/            bring the local kind cluster up and down
-docs/               diagram, AWS path, proof of deploy, interview notes
+deploy/chart/       Helm chart (values.yaml = kind, values-eks.yaml = EKS overrides)
+deploy/namespace.yaml  namespace with Pod Security "restricted"
+.github/workflows/  pr.yml, deploy.yml, terraform.yml  (+ dependabot.yml)
+scripts/            kind cluster up/down, deploy, smoke test, rollback, NetworkPolicy test
+observability/      Prometheus + Grafana on kind: dashboard and alert rules
+loadtest/           k6 stress tests (autoscaling, zero-downtime rollout)
+docs/               architecture, AWS path, proof, interview notes
 ```
 
-`observability/`, `loadtest/` and `scripts/` are additions to the suggested layout: each is one
-concern a reviewer can find by name.
+`scripts/`, `observability/` and `loadtest/` are additions to the suggested layout. Each
+one is a single concern a reviewer can find by name.
 
-## Run the app locally
+---
+
+## 1. Architecture
+
+Full diagrams (kind today, AWS target) and the request and release paths are in
+[docs/architecture.md](docs/architecture.md). Short version:
+
+```mermaid
+flowchart LR
+  pr[Pull request<br/>lint, tests, Terraform checks,<br/>image + Trivy, secret/IaC scans] -->|merge| main[deploy.yml on main]
+  main -->|image tag = git SHA| reg[(kind load<br/>EKS: ECR)]
+  main -->|helm upgrade --wait| k8s
+  main -->|smoke test fails| rb[helm rollback<br/>to last good]
+  subgraph k8s[Kubernetes: kind / EKS]
+    ing[Ingress<br/>Traefik / ALB] --> svc[Service] --> pods[app pods 2-5<br/>HPA @ 70% CPU]
+    cfg[ConfigMap + Secret] -.-> pods
+    np[NetworkPolicy] -.-> pods
+  end
+  prom[Prometheus + Grafana] -.scrape /metrics.-> pods
+```
+
+**The app** ([app/main.py](app/main.py)):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | `{"message": GREETING, "version": APP_VERSION}`: greeting from a ConfigMap, version = image tag |
+| `GET /healthz` | liveness: the process is up |
+| `GET /readyz` | readiness: 200 only once the API key (from a Secret) is loaded |
+| `GET /metrics` | Prometheus metrics: request count and latency by route |
+
+Logs are JSON, one line per request. The secret value is never logged; only
+`api_key_configured: true` is. A unit test asserts this.
+
+## 2. Prerequisites and deploy from zero
+
+**Tools** (versions used):
+
+- Docker
+- [kind](https://kind.sigs.k8s.io/) 0.33
+- kubectl
+- [Helm](https://helm.sh/) 4.x
+- Python 3.12, for unit tests only
+- bash (on Windows: Git Bash)
+- Terraform ≥ 1.10, for the infra checks only (built with 1.14)
+
+k6 runs from its Docker image, so it needs no install.
+
+**On a laptop, from nothing (about 5 minutes):**
 
 ```bash
-cd app
-python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-pytest
-API_KEY=dev-only-value uvicorn main:app --port 8080
-curl localhost:8080/
+git clone https://github.com/Kaa75/eks-cicd-takehome.git && cd eks-cicd-takehome
+
+scripts/cluster-up.sh                 # kind cluster, Traefik, metrics-server, namespace, app-secret
+scripts/deploy.sh "$(git rev-parse --short HEAD)"   # build, kind load, helm upgrade --install --wait
+scripts/smoke-test.sh "$(git rev-parse --short HEAD)"
+curl localhost:8081/                  # {"message":"hello from kind","version":"<sha>"}
 ```
+
+`cluster-up.sh` creates the Secret from `$API_KEY` if set, else from a random value. The
+value is never printed or written to a file.
+
+**Optional extras:**
+
+```bash
+observability/install.sh              # Prometheus + Grafana, dashboard, alert rules
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
+#   http://localhost:3000, user admin, password:
+#   kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d
+loadtest/run.sh autoscale             # k6: HPA must scale 2 -> 5 (9 min)
+loadtest/run.sh rollout               # k6: helm upgrade under load must drop 0 requests (3 min)
+scripts/rollback.sh                   # roll back to the last good Helm revision + smoke test
+```
+
+**Through CI** (what the brief means by "ship"):
+
+1. Open a PR. `pr.yml` runs four parallel jobs in about 1 minute:
+   - app lint and tests;
+   - Terraform fmt, validate and tflint (plan when AWS is on);
+   - image build with a Trivy gate;
+   - gitleaks, `trivy config`, `helm lint` and kubeconform.
+2. Merge. `deploy.yml` builds the image tagged with the commit SHA, runs the Trivy gate,
+   creates a kind cluster, deploys with `helm --wait`, then runs:
+   - a smoke test that checks the served version equals the SHA;
+   - the NetworkPolicy test;
+   - a wait for the HPA.
+
+   It uploads the proof as an artifact. If the smoke test fails, it rolls back.
+3. **Rollback demo:** Actions → deploy → Run workflow → tick `simulate_bad_release`.
+   After a good deploy it ships a release whose readiness always fails. Helm `--wait`
+   times out while the old pods keep serving, then `rollback.sh` restores the last good
+   revision. Output: [docs/proof/rollback-proof.txt](docs/proof/rollback-proof.txt).
+4. Infra: `terraform.yml` plans on changes to `infra/`. The `apply` job uses GitHub
+   environment `production`, which needs a reviewer's approval.
+
+**On AWS:** follow [docs/aws-path.md](docs/aws-path.md) sections 1 to 6 in order:
+
+1. state bucket;
+2. first apply by hand, then the GitHub variables;
+3. OIDC;
+4. ECR;
+5. EKS deploy;
+6. secrets.
+
+## 3. Destroy
+
+- **kind:** `scripts/cluster-down.sh` deletes the cluster and everything in it.
+- **AWS:** order matters. Uninstall the app first, so the ALB and its ENIs go before the
+  VPC, then empty ECR, then `terraform destroy`. The state bucket goes last, and only if
+  you are done for good. Exact commands are in
+  [docs/aws-path.md §9](docs/aws-path.md#9-budget-alert-and-safe-teardown).
+
+## 4. Cost option
+
+**Option 2: free.** No AWS account is used.
+
+- The Terraform is complete and validated.
+- Workflows run the real pipeline against a kind cluster on the GitHub runner.
+- The Terraform `apply` job waits for approval and then stops with a message.
+
+Every AWS step in the workflows already exists and is switched off by the variable
+`AWS_ENABLED`. Turning it on is the list in docs/aws-path.md §2.
+
+If applied, the stack would cost roughly $150/month in `eu-west-1`: the EKS control plane
+about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
+`infra/budget.tf` adds a budget alert at 80% of forecast and 100% of actual spend when
+`budget_email` is set.
+
+## 5. Decisions and trade-offs
+
+| Decision | Why | Trade-off |
+|---|---|---|
+| **FastAPI**, single uvicorn worker per pod | Small, typed, easy to test. Scale by pods (HPA), not by workers, so CPU per pod maps cleanly to the HPA target | One worker can use only one core; fine at 500m limit |
+| **Helm** over Kustomize | `helm rollback` gives "back to the last good release" with history, and `--wait` makes a failed rollout fail the job. One chart, a values file per environment | Templates are harder to read than plain YAML |
+| **Image tag = git SHA**, ECR immutable | A tag always means the same bytes, so a rollback is exact, and the served `version` proves which commit is live | No "latest"; you always deploy a specific commit |
+| **Zero-downtime rollout:** `maxUnavailable 0`, `maxSurge 1`, readiness probe, `preStop` sleep, PDB `minAvailable 1` | Old pods serve until a new pod is Ready. The pre-stop sleep covers the gap while the ingress stops routing to a terminating pod. Proven: 0 failed of 34,691 requests during a rollout | Rollouts are one pod at a time, so slower |
+| **No `replicas` in the Deployment** | The HPA owns the count. Otherwise every `helm upgrade` resets it to 2 mid-traffic | |
+| **Secret not in the chart** (`existingSecret`) | Chart and Git never hold a secret value. kind: created from a GitHub secret. EKS: synced from Secrets Manager via Pod Identity | One more moving part outside Helm |
+| **Hardened pods:** non-root uid 10001, read-only root FS, all capabilities dropped, seccomp, no service-account token; namespace enforces Pod Security `restricted` | Limits what a compromised app can do. The namespace rejects any pod that is not hardened | `/tmp` needs an `emptyDir` |
+| **NetworkPolicy:** ingress only from the ingress controller and monitoring, egress only DNS | The app calls nothing, so it should reach nothing. Stops lateral movement | Must be updated when the app gains a dependency. On EKS the ALB needs a CIDR rule |
+| **Community Terraform modules** (vpc, eks), pinned | Hundreds of resources with sharp edges, widely reviewed. This repo holds only our decisions | Less control over internals; upgrades need reading changelogs |
+| **One NAT gateway** | About half the NAT cost | Private subnets lose egress if that AZ fails |
+| **S3 native state locking** (no DynamoDB) | One fewer resource to create, pay for and secure | Needs Terraform ≥ 1.10 |
+| **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR (read-only plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
+| **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Private-only endpoint would need a VPN or runners in the VPC |
+| **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
+| **All actions pinned by commit SHA**, read-only default token, Dependabot | A moved tag cannot inject code into the pipeline; Dependabot keeps pins fresh | SHA pins need the bot to stay current |
+| **Traefik** on kind instead of ingress-nginx | ingress-nginx was retired in March 2026 (no more security fixes) | Differs from the ALB on EKS; the chart handles both |
+| **kube-prometheus-stack** for observability | One install gives Prometheus, Grafana and kube-state-metrics, and the same alert rules work on AMP later | Heavy for a laptop (Grafana needed a 512Mi limit) |
+
+## 6. What I would add for production (priority order)
+
+1. **Turn on the AWS path**:
+   - apply with state in S3;
+   - real `terraform plan` on PRs;
+   - EKS deploy step with ALB + ACM TLS;
+   - Secrets Manager via the CSI driver.
+
+   Without this, nothing is in the cloud. All steps are in docs/aws-path.md.
+2. **Alert routing and SLOs**: Alertmanager to PagerDuty/Slack, an availability and
+   latency SLO with burn-rate alerts instead of fixed thresholds, persistent metrics
+   (AMP or Prometheus with storage), and logs to CloudWatch.
+3. **Node autoscaling** (Karpenter) and a higher HPA max. The stress test hit the
+   5-pod cap at 60 virtual users (docs/aws-path.md §10).
+4. **Supply chain**: sign images with cosign in CI and enforce signatures plus Pod
+   Security with an admission policy (Kyverno). Generate an SBOM per image.
+5. **Separate environments**: staging and production as separate AWS accounts with the
+   same Terraform, promoting the same image digest. GitOps (Argo CD) for drift
+   detection.
+6. **Network hardening**: VPC endpoints for ECR, S3, STS and Secrets Manager (less NAT
+   traffic, no internet path), a NAT gateway per AZ, WAF on the ALB, a private API
+   endpoint with CI runners in the VPC.
+7. **Narrow `gha-terraform`** from AdministratorAccess to the services the stack
+   uses, and use permission boundaries for the IAM roles it creates.
+8. **Backups and DR**: Velero for cluster state (the app is stateless, so this matters
+   once it is not), and a tested restore of the Terraform state.
+
+## 7. Not finished, and time spent
+
+**Not finished:**
+
+- Nothing was applied to AWS (Option 2). That means none of these ran: real plan/apply,
+  ECR push, EKS deploy, Pod Identity, ALB.
+- No EKS deploy step yet. `deploy.yml` pushes to ECR when AWS is on, but does not deploy
+  to EKS. The step is written out in docs/aws-path.md §5.
+- Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
+  Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.
+- NetworkPolicy is not enforced on my laptop (kindnet on the WSL2 5.15 kernel). It is
+  enforced and tested on the GitHub runner on every deploy.
+- No Alertmanager receivers. Alerts are visible in Prometheus and Grafana only, and
+  none has been triggered on purpose yet.
+- `loadtest/run.sh` has not been checked by shellcheck (not installed locally, not in CI).
+
+**Time spent: about 5 h 15 min**, from the session log and commit times:
+
+| Block | Time |
+|---|---|
+| Reading the brief, planning, tool setup (kind, Helm, Terraform) | 0:30 |
+| App, tests, Dockerfile, Helm chart, kind scripts | 0:45 |
+| Terraform (VPC, EKS, ECR, OIDC, secret, bootstrap) | 1:00 |
+| CI workflows, getting PRs green, rollback fix | 1:00 |
+| Observability (Prometheus, Grafana, alerts) and stress tests | 1:15 |
+| Docs (README, architecture, AWS path, interview notes) | 0:45 |
