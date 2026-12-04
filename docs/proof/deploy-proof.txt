@@ -1,0 +1,20 @@
+## kubectl get pods,svc,hpa,ingress -n app
+NAME                      READY   STATUS    RESTARTS   AGE   IP           NODE                     NOMINATED NODE   READINESS GATES
+pod/app-8b97cc65d-w9lhb   1/1     Running   0          35s   10.244.0.9   takehome-control-plane   <none>           <none>
+pod/app-8b97cc65d-zrj5z   1/1     Running   0          50s   10.244.0.7   takehome-control-plane   <none>           <none>
+
+NAME          TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+service/app   ClusterIP   10.96.146.231   <none>        80/TCP    50s   app.kubernetes.io/instance=app,app.kubernetes.io/name=app
+
+NAME                                      REFERENCE        TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/app   Deployment/app   cpu: 2%/70%   2         5         2          50s
+
+NAME                            CLASS     HOSTS   ADDRESS   PORTS   AGE
+ingress.networking.k8s.io/app   traefik   *                 80      50s
+
+## curl http://localhost:8081/
+{"message":"hello from kind","version":"619974234a9e0f53660de4bf9a9daa0ae8703cbc"}
+
+## helm history app
+REVISION	UPDATED                 	STATUS  	CHART    	APP VERSION	DESCRIPTION     
+1       	Fri Dec  4 13:21:42 2026	deployed	app-0.1.0	dev        	Install complete

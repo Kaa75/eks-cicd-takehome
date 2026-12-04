@@ -1,0 +1,13 @@
+# Rollback demo: deploy workflow run 47344109038 (workflow_dispatch, simulate_bad_release=true)
+# https://github.com/Kaa75/eks-cicd-takehome/actions/runs/47344109038
+
+REVISION: 1
+smoke test passed: {"message":"hello from kind","version":"1cecf8f226ae6d5f74342f0c8a34877b761a8d4b"}
+Error: UPGRADE FAILED: resource Deployment/app/app not ready. status: InProgress, message: Updated: 1/2
+10/10 requests served during the failed rollout
+rolling back from revision 2 to revision 1
+Rollback was a success! Happy Helming!
+REVISION	UPDATED                 	STATUS    	CHART    	APP VERSION	DESCRIPTION                                                                                           
+1       	Fri Dec  4 13:30:28 2026	superseded	app-0.1.0	dev        	Install complete                                                                                      
+2       	Fri Dec  4 13:31:18 2026	failed    	app-0.1.0	dev        	Upgrade "app" failed: resource Deployment/app/app not ready. status: InProgress, message: Updated: ...
+3       	Fri Dec  4 13:32:49 2026	deployed  	app-0.1.0	dev        	Rollback to 1                                                                                         
