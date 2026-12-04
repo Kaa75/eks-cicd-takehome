@@ -1,9 +1,9 @@
 # On merge to main: build the image tagged with the git SHA, deploy it, smoke
 # test it, and roll back if anything fails.
 #
-# Option 2 (free): the cluster is kind, created inside this runner. The AWS
-# steps (ECR push, EKS deploy) are written but only run when the repository
-# variable AWS_ENABLED is "true". See docs/aws-path.md.
+# Option 2 (free): the cluster is kind, created inside this runner. The ECR
+# push is written but only runs when the repository variable AWS_ENABLED is
+# "true". The EKS deploy step is described in docs/aws-path.md section 5.
 name: deploy
 
 on:
@@ -86,9 +86,11 @@ jobs:
         run: bash scripts/deploy.sh "$TAG"
 
       - name: Smoke test
+        id: smoke
         run: bash scripts/smoke-test.sh "$TAG"
 
       - name: NetworkPolicy test
+        id: netpol
         run: bash scripts/netpol-test.sh
 
       # The Deployment has no replicas field (the HPA owns it), so a first
@@ -109,8 +111,12 @@ jobs:
           echo "HPA did not settle in 3 minutes" >&2
           exit 1
 
+      # Roll back only when the release itself is bad (rollout, smoke test or
+      # NetworkPolicy failed). A slow HPA in the proof step is not a bad release.
       - name: Roll back to the last good release
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: >-
+          failure() && (steps.deploy.outcome == 'failure' ||
+          steps.smoke.outcome == 'failure' || steps.netpol.outcome == 'failure')
         run: bash scripts/rollback.sh
         # The job stays red even when the rollback works: a failed deploy must be seen.
 

@@ -14,12 +14,21 @@ if [[ "${SKIP_BUILD:-false}" != "true" ]]; then
 fi
 kind load docker-image "$IMAGE:$TAG" --name takehome
 
+# If monitoring is installed (observability/install.sh), keep the app's
+# ServiceMonitor on. Without this, every deploy would turn it off again and
+# Prometheus would silently stop scraping the app.
+MONITORING=()
+if kubectl get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then
+  MONITORING=(--set serviceMonitor.enabled=true)
+fi
+
 # --wait: Helm returns only when the new pods are Ready (readiness probe),
 # so a broken release fails here instead of serving errors.
 helm upgrade --install app deploy/chart \
   --namespace app \
   --set image.repository="$IMAGE" \
   --set image.tag="$TAG" \
+  "${MONITORING[@]}" \
   --wait --timeout 3m \
   "$@"
 

@@ -24,8 +24,7 @@ serviceAccount:
   name: app
 
 service:
-  port: 80
-  targetPort: 8080
+  port: 80   # forwards to the container port named "http" (8080)
 
 ingress:
   enabled: true
