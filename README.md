@@ -103,6 +103,7 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 #   kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d
 loadtest/run.sh autoscale             # k6: HPA must scale 2 -> 5 (9 min)
 loadtest/run.sh rollout               # k6: helm upgrade under load must drop 0 requests (3 min)
+loadtest/run.sh breakpoint            # k6: raise req/s until p95 > 500 ms: the real max (~7 min)
 scripts/rollback.sh                   # roll back to the last good Helm revision + smoke test
 ```
 
@@ -194,8 +195,10 @@ about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
 2. **Alert routing and SLOs**: Alertmanager to PagerDuty/Slack, an availability and
    latency SLO with burn-rate alerts instead of fixed thresholds, persistent metrics
    (AMP or Prometheus with storage), and logs to CloudWatch.
-3. **Node autoscaling** (Karpenter) and a higher HPA max. The stress test hit the
-   5-pod cap at 60 virtual users (docs/aws-path.md §10).
+3. **Node autoscaling** (Karpenter), a higher HPA max, and **rate limiting at the
+   ingress/WAF**. The stress test hit the 5-pod cap at about 575 req/s and broke at
+   about 1,100 req/s, when overloaded pods started failing readiness
+   (docs/proof/loadtest-results.md, docs/aws-path.md §10).
 4. **Supply chain**: sign images with cosign in CI and enforce signatures plus Pod
    Security with an admission policy (Kyverno). Generate an SBOM per image.
 5. **Separate environments**: staging and production as separate AWS accounts with the

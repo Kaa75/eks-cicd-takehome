@@ -2,11 +2,12 @@
 # Stress tests against the local kind cluster. Results go to docs/proof/.
 #   loadtest/run.sh autoscale   HPA must scale 2 -> 5 under load
 #   loadtest/run.sh rollout     helm upgrade under load must drop 0 requests
+#   loadtest/run.sh breakpoint  raise req/s until p95 > 500 ms or errors > 1%
 # k6 runs in Docker on the "kind" network and calls the node's ingress port.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROFILE="${1:?usage: run.sh autoscale|rollout}"
+PROFILE="${1:?usage: run.sh autoscale|rollout|breakpoint}"
 K6_IMAGE=grafana/k6:2.4.0
 PROOF=docs/proof
 mkdir -p "$PROOF"
@@ -30,12 +31,13 @@ watch_scaling() {
 }
 
 case "$PROFILE" in
-  autoscale)
-    watch_scaling >"$PROOF/loadtest-autoscale-hpa.txt" &
+  autoscale | breakpoint)
+    watch_scaling >"$PROOF/loadtest-$PROFILE-hpa.txt" &
     WATCH=$!
     trap 'kill $WATCH 2>/dev/null' EXIT
-    k6 2>&1 | tee "$PROOF/loadtest-autoscale-k6.txt"
-    echo "HPA timeline: $PROOF/loadtest-autoscale-hpa.txt"
+    # breakpoint exits non-zero by design when it finds the limit
+    k6 2>&1 | tee "$PROOF/loadtest-$PROFILE-k6.txt" || true
+    echo "HPA timeline: $PROOF/loadtest-$PROFILE-hpa.txt"
     ;;
   rollout)
     # New tag for the same image: Kubernetes sees a new version and rolls it.

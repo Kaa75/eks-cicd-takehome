@@ -1,0 +1,24 @@
+time="2026-12-04T17:08:15Z" level=warning msg="Insufficient VUs, reached 1000 active VUs and cannot initialize more" executor=ramping-arrival-rate scenario=breakpoint
+     ✓ status 200
+     ✓ has version
+
+     checks.........................: 100.00% ✓ 523852     ✗ 0     
+     data_received..................: 49 MB   123 kB/s
+     data_sent......................: 22 MB   56 kB/s
+     dropped_iterations.............: 9034    22.920499/s
+     http_req_blocked...............: avg=14.76µs  min=2.14µs  med=4.41µs  max=109.29ms p(90)=7.17µs   p(95)=8.62µs  
+     http_req_connecting............: avg=8.99µs   min=0s      med=0s      max=109.22ms p(90)=0s       p(95)=0s      
+   ✗ http_req_duration..............: avg=81.34ms  min=95.85µs med=2.17ms  max=3.69s    p(90)=43.23ms  p(95)=507.37ms
+       { expected_response:true }...: avg=81.34ms  min=95.85µs med=2.17ms  max=3.69s    p(90)=43.23ms  p(95)=507.37ms
+   ✓ http_req_failed................: 0.00%   ✓ 0          ✗ 261926
+     http_req_receiving.............: avg=301.16µs min=12.72µs med=62.04µs max=275.8ms  p(90)=100.13µs p(95)=118.1µs 
+     http_req_sending...............: avg=25.49µs  min=5.19µs  med=19.37µs max=14.34ms  p(90)=45.14µs  p(95)=50.9µs  
+     http_req_tls_handshaking.......: avg=0s       min=0s      med=0s      max=0s       p(90)=0s       p(95)=0s      
+     http_req_waiting...............: avg=81.01ms  min=0s      med=2.08ms  max=3.69s    p(90)=43.16ms  p(95)=506.09ms
+     http_reqs......................: 261926  664.542251/s
+     iteration_duration.............: avg=81.47ms  min=1.44ms  med=2.28ms  max=3.69s    p(90)=43.57ms  p(95)=507.77ms
+     iterations.....................: 261926  664.542251/s
+     vus............................: 956     min=0        max=1000
+     vus_max........................: 1000    min=100      max=1000
+BREAKPOINT: stopped after 394 s, target rate then ~1331 req/s (stopped early: see thresholds above)
+time="2026-12-04T17:08:35Z" level=error msg="thresholds on metrics 'http_req_duration' were crossed; at least one has abortOnFail enabled, stopping test prematurely"
