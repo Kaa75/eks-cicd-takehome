@@ -1,0 +1,103 @@
+# Infrastructure changes on main: plan, then apply only after a human approves.
+#
+# The apply job uses the GitHub Environment "production", which has a required
+# reviewer. The job does not start (and gets no AWS credentials, because the
+# gha-terraform role trusts only this environment) until someone approves it.
+#
+# Option 2 (free): no AWS account, so after approval the job stops without a
+# real apply. With AWS_ENABLED=true the same jobs plan and apply for real.
+name: terraform
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/terraform.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two applies at once, never cancel one halfway.
+concurrency:
+  group: terraform-production
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.14.6"
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS; only used when AWS_ENABLED is true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra init -backend=false -input=false && terraform -chdir=infra validate
+
+      - name: AWS credentials (read-only plan role, OIDC)
+        if: vars.AWS_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: terraform plan (for the reviewer to read before approving)
+        if: vars.AWS_ENABLED == 'true'
+        working-directory: infra
+        env:
+          TF_VAR_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ github.repository }}
+          TF_VAR_api_allowed_cidrs: ${{ vars.API_ALLOWED_CIDRS }}
+        run: |
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          terraform plan -input=false -lock=false -no-color | tee plan.txt
+          { echo '```'; cat plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    needs: plan
+    runs-on: ubuntu-24.04
+    # The approval gate: Settings > Environments > production > Required reviewers.
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Option 2 stop point
+        if: vars.AWS_ENABLED != 'true'
+        run: |
+          echo "Approved by a reviewer. Option 2 (free): no AWS account, so no apply."
+          echo "With AWS_ENABLED=true this job assumes gha-terraform and applies. See docs/aws-path.md."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.AWS_ENABLED == 'true'
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: vars.AWS_ENABLED == 'true'
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - name: AWS credentials (terraform role, only trusted from this environment)
+        if: vars.AWS_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: terraform apply
+        if: vars.AWS_ENABLED == 'true'
+        working-directory: infra
+        env:
+          TF_VAR_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ github.repository }}
+          TF_VAR_api_allowed_cidrs: ${{ vars.API_ALLOWED_CIDRS }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          # Plan again with the lock held, then apply exactly that plan file.
+          terraform plan -input=false -out=tfplan
+          terraform apply -input=false tfplan

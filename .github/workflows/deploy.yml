@@ -1,0 +1,138 @@
+# On merge to main: build the image tagged with the git SHA, deploy it, smoke
+# test it, and roll back if anything fails.
+#
+# Option 2 (free): the cluster is kind, created inside this runner. The AWS
+# steps (ECR push, EKS deploy) are written but only run when the repository
+# variable AWS_ENABLED is "true". See docs/aws-path.md.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      simulate_bad_release:
+        description: "After a good deploy, ship a broken release to prove the rollback"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One deploy at a time; never cancel one halfway.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  IMAGE: takehome-app
+  TAG: ${{ github.sha }} # immutable: one commit, one image, never "latest"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS; only used when AWS_ENABLED is true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # ---------- build and scan (same gate as the PR) ----------
+      - run: docker build -t "$IMAGE:$TAG" app/
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # ---------- AWS path: push to ECR (skipped in Option 2) ----------
+      - name: AWS credentials (deploy role, OIDC)
+        if: vars.AWS_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Log in to ECR
+        if: vars.AWS_ENABLED == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      - name: Push image to ECR
+        if: vars.AWS_ENABLED == 'true'
+        run: |
+          remote="${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:$TAG"
+          docker tag "$IMAGE:$TAG" "$remote"
+          docker push "$remote"   # the repository is IMMUTABLE: a tag can never be overwritten
+
+      # ---------- kind path: cluster inside this runner ----------
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          install_only: true # scripts/cluster-up.sh creates the cluster from scripts/kind-config.yaml
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create cluster and add-ons
+        env:
+          API_KEY: ${{ secrets.APP_API_KEY }} # if unset, the script makes a random one
+        run: bash scripts/cluster-up.sh
+
+      # ---------- deploy, verify, roll back ----------
+      - name: Deploy
+        id: deploy
+        env:
+          SKIP_BUILD: "true" # image was built and scanned above
+        run: bash scripts/deploy.sh "$TAG"
+
+      - name: Smoke test
+        run: bash scripts/smoke-test.sh "$TAG"
+
+      - name: NetworkPolicy test
+        run: bash scripts/netpol-test.sh
+
+      - name: Roll back to the last good release
+        if: failure() && steps.deploy.outcome != 'skipped'
+        run: bash scripts/rollback.sh
+        # The job stays red even when the rollback works: a failed deploy must be seen.
+
+      # ---------- optional rollback demo (manual run only) ----------
+      # Fresh kind clusters have no history, so a real "last good version" only
+      # exists inside this run: deploy good (above), then a broken release here.
+      - name: "Demo: ship a broken release (readiness forced to fail)"
+        if: inputs.simulate_bad_release
+        id: bad
+        continue-on-error: true
+        env:
+          SKIP_BUILD: "true"
+        run: bash scripts/deploy.sh "$TAG" --set forceNotReady=true --timeout 90s
+
+      - name: "Demo: old pods kept serving while the broken release failed"
+        if: inputs.simulate_bad_release
+        run: |
+          test "${{ steps.bad.outcome }}" = "failure" || { echo "broken release did not fail"; exit 1; }
+          for _ in $(seq 1 10); do curl -sf -o /dev/null http://localhost:8081/ || exit 1; done
+          echo "10/10 requests served during the failed rollout"
+
+      - name: "Demo: roll back"
+        if: inputs.simulate_bad_release
+        run: bash scripts/rollback.sh
+
+      # ---------- proof of deploy (D10) ----------
+      - name: Collect proof
+        if: always() && steps.deploy.outcome != 'skipped'
+        run: |
+          mkdir -p proof
+          {
+            echo "## kubectl get pods,svc,hpa,ingress -n app"
+            kubectl -n app get pods,svc,hpa,ingress -o wide
+            echo; echo "## curl http://localhost:8081/"
+            curl -s http://localhost:8081/; echo
+            echo; echo "## helm history app"
+            helm -n app history app
+          } | tee proof/deploy-proof.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.deploy.outcome != 'skipped'
+        with:
+          name: deploy-proof-${{ github.sha }}
+          path: proof/

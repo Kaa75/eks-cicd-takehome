@@ -8,7 +8,7 @@ CLUSTER=takehome
 TRAEFIK_CHART_VERSION=43.0.0
 METRICS_SERVER_CHART_VERSION=3.14.0
 
-if ! kind get clusters | grep -qx "$CLUSTER"; then
+if ! grep -qx "$CLUSTER" <<<"$(kind get clusters)"; then
   kind create cluster --config scripts/kind-config.yaml --wait 120s
 fi
 kubectl config use-context "kind-$CLUSTER"
