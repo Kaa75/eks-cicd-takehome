@@ -1,0 +1,45 @@
+# --- Secrets and credentials: never commit (one leak = fail) ---
+.env
+*.env
+!*.env.example
+*.pem
+*.key
+kubeconfig
+*kubeconfig*
+.kube/
+credentials
+*.credentials
+
+# --- Terraform ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.auto.tfvars
+terraform.tfvars
+*.backend.hcl
+!*.backend.hcl.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Brief (not part of the solution) ---
+*.pdf
+
+# --- Local tool settings ---
+.claude/
