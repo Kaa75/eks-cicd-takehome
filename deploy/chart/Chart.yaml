@@ -1,0 +1,7 @@
+apiVersion: v2
+name: app
+description: Small FastAPI service for the EKS take-home
+type: application
+version: 0.1.0
+# The image tag is set per deploy (--set image.tag=<git sha>), not here.
+appVersion: "dev"

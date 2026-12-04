@@ -1,0 +1,61 @@
+# Defaults are for local kind. EKS differences are in values-eks.yaml.
+
+image:
+  repository: takehome-app
+  # Always the git SHA, set by the pipeline. Never "latest".
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Shown by GET /. Goes into the ConfigMap.
+config:
+  greeting: "hello from kind"
+
+# The Secret is created outside the chart (pipeline or script), so no secret
+# value ever sits in Git or in Helm release history.
+secret:
+  existingSecret: app-secret
+  key: API_KEY
+
+# true makes /readyz return 503. Only used to demo a failed deploy + rollback.
+forceNotReady: false
+
+serviceAccount:
+  # Fixed name: the EKS Pod Identity association in Terraform points at it.
+  name: app
+
+service:
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""          # empty = any host (kind). Set a real host on EKS.
+  annotations: {}
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  # Only these namespaces may open connections to the app.
+  ingressControllerNamespace: traefik
+  monitoringNamespace: monitoring
+
+# Needs the Prometheus Operator CRDs (observability/install.sh).
+serviceMonitor:
+  enabled: false
