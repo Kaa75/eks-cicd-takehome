@@ -50,6 +50,13 @@ autoscaling:
 podDisruptionBudget:
   minAvailable: 1
 
+# Traefik rate limit per client IP (kind). Set below the measured breaking
+# point (~1,100 req/s, docs/proof/loadtest-results.md) with room to spare.
+rateLimit:
+  enabled: true
+  average: 800   # requests per second
+  burst: 200     # short spikes allowed above the average
+
 networkPolicy:
   enabled: true
   # Only these namespaces may open connections to the app.
