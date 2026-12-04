@@ -1,6 +1,6 @@
 # Overrides for real EKS. Not used on kind. See docs/aws-path.md.
 image:
-  repository: "<account>.dkr.ecr.<region>.amazonaws.com/takehome-app"  # from terraform output
+  repository: "<account>.dkr.ecr.<region>.amazonaws.com/takehome-api"  # terraform output ecr_repository_url
 
 config:
   greeting: "hello from EKS"

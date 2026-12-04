@@ -19,6 +19,7 @@ tfplan
 crash.log
 *.auto.tfvars
 terraform.tfvars
+backend.hcl
 *.backend.hcl
 !*.backend.hcl.example
 
