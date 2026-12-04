@@ -164,6 +164,37 @@ about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
 
 ## 5. Decisions and trade-offs
 
+### Assumptions
+
+Where the brief was open, or where a strict reading would hurt, this is what I assumed:
+
+- **"Fails on critical vulnerabilities" = fails on *fixable* CRITICAL.** The gate runs
+  Trivy with `--severity CRITICAL --ignore-unfixed --exit-code 1`. A CRITICAL with no
+  fixed version yet cannot be fixed by upgrading, and blocking on it would block every
+  release until upstream ships a patch. Those are still listed in the report step (HIGH
+  and CRITICAL, not blocking). Demo: `scripts/trivy-gate-demo.sh`. The app image passes,
+  an image with a fixable CRITICAL (PyYAML 5.3.1, CVE-2020-14343) fails with exit code 1,
+  and the unfixed ones are shown separately.
+- **"`terraform plan` on pull request" needs AWS access from PRs.** PRs from forks get no
+  OIDC token (GitHub does not issue one to fork PRs), so plan runs only for PRs from this
+  repository. Plan output can also show resource details in the logs. Mitigations:
+  - a separate read-only role, `gha-plan`, trusted only for `pull_request` from this repo;
+  - `-lock=false`, since plan never writes;
+  - no secret values in Terraform: the app secret's value is set outside it, so it is
+    never in state or plan output.
+
+  Under Option 2 the step exists but is switched off (`AWS_ENABLED`).
+- **"Deployment (2 replicas)" + "HPA min 2".** The Deployment has no `replicas` field,
+  and the HPA's `minReplicas: 2` keeps 2 pods. If both set the count, every
+  `helm upgrade` resets it to 2 while the HPA may have scaled up.
+- **No domain, so HTTP on kind.** HTTPS is designed for EKS (ALB + ACM certificate,
+  `values-eks.yaml`) but needs a real domain.
+- **Rollback "to the last good version" under Option 2** works within one pipeline run:
+  each deploy creates a new kind cluster, so there is no release history from an earlier
+  run. On a persistent EKS cluster, Helm history covers earlier deploys too.
+
+### Decisions
+
 | Decision | Why | Trade-off |
 |---|---|---|
 | **FastAPI**, single uvicorn worker per pod | Small, typed, easy to test. Scale by pods (HPA), not by workers, so CPU per pod maps cleanly to the HPA target | One worker can use only one core; fine at 500m limit |
@@ -230,15 +261,15 @@ about $73, plus a NAT gateway, one t3.medium node, an ALB and logs.
   enforced and tested on the GitHub runner on every deploy.
 - No Alertmanager receivers. Alerts are visible in Prometheus and Grafana only, and
   none has been triggered on purpose yet.
-- `loadtest/run.sh` has not been checked by shellcheck (not installed locally, not in CI).
+- shellcheck and actionlint are run by hand (all scripts and workflows are clean), not in CI yet.
 
-**Time spent: about 5 h 15 min**, from the session log and commit times:
+**Time spent: about 5 h 45 min**, from the session log and commit times (installing tools is not counted):
 
 | Block | Time |
 |---|---|
-| Reading the brief, planning, tool setup (kind, Helm, Terraform) | 0:30 |
 | App, tests, Dockerfile, Helm chart, kind scripts | 0:45 |
 | Terraform (VPC, EKS, ECR, OIDC, secret, bootstrap) | 1:00 |
 | CI workflows, getting PRs green, rollback fix | 1:00 |
 | Observability (Prometheus, Grafana, alerts) and stress tests | 1:15 |
 | Docs (README, architecture, AWS path, interview notes) | 0:45 |
+| After the core: breakpoint and overload tests, rate limit, dependency pin fix | 1:00 |
