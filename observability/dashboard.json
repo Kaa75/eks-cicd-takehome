@@ -1,0 +1,156 @@
+{
+  "title": "App: requests, errors, latency, scaling",
+  "uid": "takehome-app",
+  "description": "RED metrics (Rate, Errors, Duration) from the app's /metrics, plus pods, HPA and CPU from kube-state-metrics and cAdvisor.",
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "schemaVersion": 39,
+  "tags": ["takehome"],
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Request rate by route (req/s)",
+      "description": "Real traffic only: probes and /metrics are left out.",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (path) (rate(http_requests_total{namespace=\"app\", path!~\"/healthz|/readyz|/metrics\"}[1m]))",
+          "legendFormat": "{{path}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Error rate (5xx share of requests)",
+      "description": "Alert AppHighErrorRate fires above 5% for 5 minutes.",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.05 } ] },
+          "custom": { "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(http_requests_total{namespace=\"app\", status=~\"5..\"}[1m])) or vector(0)) / sum(rate(http_requests_total{namespace=\"app\", path!~\"/healthz|/readyz|/metrics\"}[1m]))",
+          "legendFormat": "5xx share"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency of / (p50, p95, p99)",
+      "description": "Alert AppHighLatencyP95 fires when p95 is above 500 ms for 5 minutes.",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] },
+          "custom": { "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"app\", path=\"/\"}[1m])))", "legendFormat": "p50" },
+        { "refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"app\", path=\"/\"}[1m])))", "legendFormat": "p95" },
+        { "refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"app\", path=\"/\"}[1m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Pods: HPA current, desired and max",
+      "description": "Desired above current means the HPA is scaling up. Current at max for 10 minutes fires AppAtMaxReplicas.",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "decimals": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "kube_horizontalpodautoscaler_status_current_replicas{namespace=\"app\", horizontalpodautoscaler=\"app\"}", "legendFormat": "current" },
+        { "refId": "B", "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"app\", horizontalpodautoscaler=\"app\"}", "legendFormat": "desired" },
+        { "refId": "C", "expr": "kube_horizontalpodautoscaler_spec_max_replicas{namespace=\"app\", horizontalpodautoscaler=\"app\"}", "legendFormat": "max" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU per pod (share of its request)",
+      "description": "What the HPA looks at: average of these lines vs the 70% target. 100% = using its full 100m request.",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.7 } ] },
+          "custom": { "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"app\", container=\"app\"}[1m])) / on (pod) sum by (pod) (kube_pod_container_resource_requests{namespace=\"app\", container=\"app\", resource=\"cpu\"})",
+          "legendFormat": "{{pod}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory per pod (vs 256Mi limit)",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"app\", container=\"app\"})", "legendFormat": "{{pod}}" },
+        { "refId": "B", "expr": "max(kube_pod_container_resource_limits{namespace=\"app\", container=\"app\", resource=\"memory\"})", "legendFormat": "limit" }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Container restarts (last 1h)",
+      "gridPos": { "x": 0, "y": 24, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"app\", container=\"app\"}[1h])) or vector(0)" }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Ready pods",
+      "gridPos": { "x": 8, "y": 24, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 1 }, { "color": "green", "value": 2 } ] } },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "kube_deployment_status_replicas_available{namespace=\"app\", deployment=\"app\"}" }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Firing alerts",
+      "gridPos": { "x": 16, "y": 24, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "count(ALERTS{alertstate=\"firing\", alertname=~\"App.*\"}) or vector(0)" }
+      ]
+    }
+  ]
+}
