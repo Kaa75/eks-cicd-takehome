@@ -1,0 +1,24 @@
+Release "app" has been upgraded. Happy Helming!
+NAME: app
+LAST DEPLOYED: Fri Dec  4 17:24:16 2026
+NAMESPACE: app
+STATUS: deployed
+REVISION: 5
+DESCRIPTION: Upgrade complete
+TEST SUITE: None
+NAME                       READY   STATUS        RESTARTS   AGE
+pod/app-55bc64f8bc-7qf4f   1/1     Running       0          7s
+pod/app-55bc64f8bc-csvbh   1/1     Running       0          14s
+pod/app-55bc64f8bc-nz6f2   1/1     Running       0          28s
+pod/app-55bc64f8bc-sjhch   1/1     Running       0          36s
+pod/app-55bc64f8bc-wcvfv   1/1     Running       0          21s
+pod/app-5f9cb6d886-6njj9   1/1     Terminating   0          3h48m
+
+NAME          TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE
+service/app   ClusterIP   10.96.89.75   <none>        80/TCP    3h48m
+
+NAME                                      REFERENCE        TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/app   Deployment/app   cpu: 79%/70%   2         5         5          3h48m
+
+NAME                            CLASS     HOSTS   ADDRESS   PORTS   AGE
+ingress.networking.k8s.io/app   traefik   *                 80      3h48m

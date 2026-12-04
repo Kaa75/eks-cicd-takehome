@@ -1,0 +1,67 @@
+# Alert rules for the app. Each alert is about something a user would feel
+# (errors, slowness, no capacity left) or a sign it is coming (restarts).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: app-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack   # the label Prometheus selects rules by
+spec:
+  groups:
+    - name: app
+      rules:
+        # Nothing can serve traffic: page someone now.
+        - alert: AppDown
+          expr: kube_deployment_status_replicas_available{namespace="app", deployment="app"} < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No ready app pods for 2 minutes"
+            runbook: "kubectl -n app describe deploy app; check readiness (/readyz) and the app-secret"
+
+        # More than 5% of real requests fail with a server error.
+        - alert: AppHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="app", status=~"5.."}[5m]))
+              /
+            sum(rate(http_requests_total{namespace="app", path!~"/healthz|/readyz|/metrics"}[5m]))
+              > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "5xx error rate is {{ $value | humanizePercentage }} (over 5% for 5m)"
+
+        # 95% of "/" requests should finish within 500 ms.
+        - alert: AppHighLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="app", path="/"}[5m]))
+            ) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "p95 latency of / is {{ $value | humanizeDuration }} (over 500ms for 5m)"
+
+        # The HPA cannot add pods any more: next traffic increase will hurt.
+        - alert: AppAtMaxReplicas
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="app", horizontalpodautoscaler="app"}
+              >=
+            kube_horizontalpodautoscaler_spec_max_replicas{namespace="app", horizontalpodautoscaler="app"}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "App has run at max replicas for 10m: raise maxReplicas or add nodes"
+
+        # Crash loop or OOM kills.
+        - alert: AppPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="app", container="app"}[15m]) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} restarted more than 3 times in 15m"
