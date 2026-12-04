@@ -1,0 +1,5 @@
+# Only requirements.txt and main.py are copied, but keep the build context small
+# and make sure local secrets can never reach an image layer.
+**
+!requirements.txt
+!main.py

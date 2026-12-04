@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: errors, I: import order, B: likely bugs, S: security (bandit rules)
+select = ["E", "F", "I", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert and hard-coded test values are normal in tests
+"test_*.py" = ["S101", "S105"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
