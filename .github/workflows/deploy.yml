@@ -91,6 +91,24 @@ jobs:
       - name: NetworkPolicy test
         run: bash scripts/netpol-test.sh
 
+      # The Deployment has no replicas field (the HPA owns it), so a first
+      # install starts with 1 pod until the HPA applies min 2, and CPU shows
+      # <unknown> until metrics-server has scraped. Wait for both so the
+      # proof shows the steady state.
+      - name: Wait for HPA (2 ready pods, CPU metric)
+        run: |
+          for _ in $(seq 1 36); do   # 36 x 5s = 3 minutes max
+            ready=$(kubectl -n app get deploy app -o jsonpath='{.status.readyReplicas}')
+            cpu=$(kubectl -n app get hpa app -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}')
+            if [[ "$ready" == "2" && -n "$cpu" ]]; then
+              kubectl -n app get hpa app
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "HPA did not settle in 3 minutes" >&2
+          exit 1
+
       - name: Roll back to the last good release
         if: failure() && steps.deploy.outcome != 'skipped'
         run: bash scripts/rollback.sh
