@@ -18,6 +18,11 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+        {{- /* A load balancer that is not a pod (EKS ALB, IP mode) connects from these ranges. */}}
+        {{- range .Values.networkPolicy.allowFromCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
       ports:
         - port: 8080
           protocol: TCP

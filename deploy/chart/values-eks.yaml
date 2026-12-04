@@ -17,5 +17,9 @@ ingress:
     alb.ingress.kubernetes.io/healthcheck-path: /readyz
 
 networkPolicy:
-  # ALB targets pod IPs directly, so traffic comes from the VPC, not a namespace.
+  # The ALB is not a pod: it sends traffic to pod IPs from its own IPs in the
+  # public subnets, so allow those ranges (infra/vpc.tf, default vpc_cidr).
   ingressControllerNamespace: kube-system
+  allowFromCIDRs:
+    - 10.0.128.0/20
+    - 10.0.144.0/20

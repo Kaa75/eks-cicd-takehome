@@ -55,6 +55,8 @@ networkPolicy:
   # Only these namespaces may open connections to the app.
   ingressControllerNamespace: traefik
   monitoringNamespace: monitoring
+  # Extra source ranges, for a load balancer that is not a pod (EKS ALB, IP mode).
+  allowFromCIDRs: []
 
 # Needs the Prometheus Operator CRDs (observability/install.sh).
 serviceMonitor:

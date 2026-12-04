@@ -25,5 +25,5 @@ helm -n app rollback app "$target" --wait --timeout 3m
 
 # The image tag of the restored release is the version we expect to see.
 version=$(kubectl -n app get deploy app -o jsonpath='{.spec.template.spec.containers[0].image}' | cut -d: -f2)
-bash scripts/smoke-test.sh "$version"
+bash scripts/smoke-test.sh "$version" "${SMOKE_URL:-http://localhost:8081}"
 helm -n app history app
