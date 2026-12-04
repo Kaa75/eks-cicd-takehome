@@ -1,0 +1,141 @@
+# Fast feedback on every pull request. Jobs run in parallel; none of them
+# touches AWS or a cluster, so a PR from anyone is safe to run.
+name: pull-request
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: the token can only read the repo.
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the old run.
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: v0.77.0
+
+jobs:
+  app:
+    name: App lint and unit tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      # Third-party actions are pinned to a commit SHA: a tag can be moved
+      # to malicious code, a SHA cannot. Dependabot keeps the SHAs current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: app/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
+
+  terraform:
+    name: Terraform fmt, validate, lint, plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS; only used when AWS_ENABLED is true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.14.6"
+      - run: terraform fmt -check -recursive -diff infra
+      # -backend=false: validate needs no state and no AWS credentials.
+      - name: terraform validate
+        run: |
+          for dir in infra infra/bootstrap; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+      - run: tflint --recursive --chdir infra
+      # A real plan needs an AWS account: skipped in Option 2 (AWS_ENABLED unset).
+      # See docs/aws-path.md, "Terraform plan and apply".
+      - name: AWS credentials (read-only plan role, OIDC)
+        if: vars.AWS_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: terraform plan
+        if: vars.AWS_ENABLED == 'true'
+        working-directory: infra
+        env:
+          TF_VAR_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ github.repository }}
+          TF_VAR_api_allowed_cidrs: ${{ vars.API_ALLOWED_CIDRS }} # e.g. ["203.0.113.10/32"]
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          # -lock=false: the plan role is read-only and cannot write the lock file.
+          terraform plan -input=false -lock=false
+
+  image:
+    name: Build and scan image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t takehome-app:${{ github.sha }} app/
+      # The gate: any CRITICAL vulnerability that has a fix fails the PR.
+      # Unfixed ones are reported, not blocking: nobody can act on them yet.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: takehome-app:${{ github.sha }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      # Visibility only: list HIGH as well, without failing.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: takehome-app:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          skip-setup-trivy: true
+
+  security:
+    name: Secrets, IaC and manifest checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the whole Git history, not just the last commit
+      # Committed secrets are an automatic fail in this assignment.
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Misconfiguration scan of Terraform and the Helm chart.
+      # Accepted findings are listed with reasons in infra/.trivyignore.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: infra
+          trivyignores: infra/.trivyignore
+          skip-dirs: "**/examples"
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - run: helm lint deploy/chart --set image.tag=ci
+      - name: trivy config on rendered chart
+        run: |
+          helm template app deploy/chart --set image.tag=ci > rendered.yaml
+          trivy config --severity HIGH,CRITICAL --exit-code 1 rendered.yaml
+      # Schema check: catches typos Kubernetes would only reject at deploy time.
+      - name: kubeconform
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ghcr.io/yannh/kubeconform:v0.8.0 \
+            -strict -summary -kubernetes-version 1.34.0 -ignore-missing-schemas rendered.yaml

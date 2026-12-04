@@ -1,0 +1,16 @@
+# Weekly update PRs. Each one goes through the full PR workflow (tests + scans),
+# so a bumped dependency is tested before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /app
+    schedule: { interval: weekly }
+  - package-ecosystem: docker      # the digest-pinned Python base image
+    directory: /app
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions   # the SHA-pinned actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directory: /infra
+    schedule: { interval: weekly }

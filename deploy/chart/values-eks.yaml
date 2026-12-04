@@ -1,0 +1,21 @@
+# Overrides for real EKS. Not used on kind. See docs/aws-path.md.
+image:
+  repository: "<account>.dkr.ecr.<region>.amazonaws.com/takehome-api"  # terraform output ecr_repository_url
+
+config:
+  greeting: "hello from EKS"
+
+ingress:
+  className: alb
+  host: app.example.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing      # ALB in public subnets
+    alb.ingress.kubernetes.io/target-type: ip              # straight to pod IPs in private subnets
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: "<acm certificate arn>"
+    alb.ingress.kubernetes.io/healthcheck-path: /readyz
+
+networkPolicy:
+  # ALB targets pod IPs directly, so traffic comes from the VPC, not a namespace.
+  ingressControllerNamespace: kube-system
