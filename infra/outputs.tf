@@ -34,3 +34,8 @@ output "app_secret_arn" {
   description = "Secrets Manager secret holding the app API key (value set out of band)"
   value       = aws_secretsmanager_secret.app.arn
 }
+
+output "gha_plan_role_arn" {
+  description = "Read-only role the pull request workflow assumes for terraform plan"
+  value       = aws_iam_role.gha_plan.arn
+}

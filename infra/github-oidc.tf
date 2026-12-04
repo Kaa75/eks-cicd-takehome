@@ -118,6 +118,73 @@ resource "aws_iam_role" "gha_terraform" {
   max_session_duration = 3600
 }
 
+# ---------------------------------------------------------------------------
+# gha-plan: used by the pull request workflow for "terraform plan". Read-only:
+# PR code is not reviewed yet, so it must not be able to change anything.
+# ---------------------------------------------------------------------------
+
+data "aws_iam_policy_document" "gha_plan_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.github_oidc}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    # Pull requests in this repository. PRs from forks get no OIDC token at all.
+    condition {
+      test     = "StringEquals"
+      variable = "${local.github_oidc}:sub"
+      values   = ["repo:${var.github_repo}:pull_request"]
+    }
+  }
+}
+
+resource "aws_iam_role" "gha_plan" {
+  name                 = "gha-plan"
+  assume_role_policy   = data.aws_iam_policy_document.gha_plan_trust.json
+  max_session_duration = 3600
+}
+
+# Read every resource Terraform manages (plan refreshes them). ReadOnlyAccess does not
+# include reading secret values.
+resource "aws_iam_role_policy_attachment" "gha_plan_read" {
+  role       = aws_iam_role.gha_plan.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/ReadOnlyAccess"
+}
+
+# The state file is encrypted with KMS: allow decrypt, but only when S3 asks for it.
+data "aws_iam_policy_document" "gha_plan_state" {
+  statement {
+    sid       = "DecryptStateViaS3"
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "gha_plan_state" {
+  name   = "read-state"
+  role   = aws_iam_role.gha_plan.id
+  policy = data.aws_iam_policy_document.gha_plan_state.json
+}
+
+# ---------------------------------------------------------------------------
+# gha-terraform permissions
+# ---------------------------------------------------------------------------
+
 # Terraform creates VPCs, IAM roles, KMS keys and the cluster, so it needs broad rights.
 # The control is who can assume it (protected environment + required reviewer), not
 # the policy. Narrowing this to a hand-written policy is a documented next step.
