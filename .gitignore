@@ -9,6 +9,7 @@ kubeconfig
 .kube/
 credentials
 *.credentials
+deploy/secret.yaml
 
 # --- Terraform ---
 .terraform/

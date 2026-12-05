@@ -23,6 +23,7 @@ infra/              Terraform: VPC, EKS, ECR, KMS, GitHub OIDC roles, app secret
 infra/bootstrap/    S3 bucket for remote state (run once)
 deploy/chart/       Helm chart (values.yaml = kind, values-eks.yaml = EKS overrides)
 deploy/namespace.yaml  namespace with Pod Security "restricted"
+deploy/secret.example.yaml  shape of the app Secret, placeholder value only
 .github/workflows/  pr.yml, deploy.yml, terraform.yml  (+ dependabot.yml)
 scripts/            kind cluster up/down, deploy, smoke test, rollback, NetworkPolicy test
 observability/      Prometheus + Grafana on kind: dashboard and alert rules
@@ -93,7 +94,8 @@ curl localhost:8081/                  # {"message":"hello from kind","version":"
 ```
 
 `cluster-up.sh` creates the Secret from `$API_KEY` if set, else from a random value. The
-value is never printed or written to a file.
+value is never printed or written to a file. The Secret's manifest is shown, with a
+placeholder value, in [deploy/secret.example.yaml](deploy/secret.example.yaml).
 
 **Optional extras:**
 
@@ -270,6 +272,20 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 - No Alertmanager receivers. Alerts are visible in Prometheus and Grafana only, and
   none has been triggered on purpose yet.
 - shellcheck and actionlint are run by hand (all scripts and workflows are clean), not in CI yet.
+
+**Stretch tasks:**
+
+- **S1 (GitOps): not done.** Argo CD is listed in section 6.
+- **S2 (secrets and access): partly done.**
+  - Done: the OIDC roles trust only this repository, each pinned to where it runs
+    (deploy: `main`; plan: pull requests and `main`; apply: the `production`
+    environment).
+  - Done: a NetworkPolicy admits only the ingress controller, plus monitoring so
+    Prometheus can scrape `/metrics`.
+  - Written in Terraform, not applied: the Secrets Manager secret and a Pod Identity
+    role that can read only that secret (`infra/app-secret.tf`).
+  - Not done: the app does not read from Secrets Manager yet. The CSI driver wiring is
+    described in [docs/aws-path.md §6](docs/aws-path.md#6-app-secret-from-secrets-manager-via-eks-pod-identity).
 
 **Time spent: about 5 h 45 min**, from the session log and commit times (installing tools is not counted):
 
