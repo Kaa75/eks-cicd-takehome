@@ -178,7 +178,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 - **"`terraform plan` on pull request" needs AWS access from PRs.** PRs from forks get no
   OIDC token (GitHub does not issue one to fork PRs), so plan runs only for PRs from this
   repository. Plan output can also show resource details in the logs. Mitigations:
-  - a separate read-only role, `gha-plan`, trusted only for `pull_request` from this repo;
+  - a separate read-only role, `gha-plan`, trusted only for this repo's pull requests
+    and `main`;
   - `-lock=false`, since plan never writes;
   - no secret values in Terraform: the app secret's value is set outside it, so it is
     never in state or plan output.

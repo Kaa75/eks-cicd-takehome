@@ -85,6 +85,7 @@ variable "budget_email" {
   description = "Email for budget alerts; empty string skips the budget"
   type        = string
   default     = ""
+  sensitive   = true # hidden in plan output
 }
 
 variable "budget_limit_usd" {

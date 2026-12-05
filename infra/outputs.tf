@@ -36,6 +36,6 @@ output "app_secret_arn" {
 }
 
 output "gha_plan_role_arn" {
-  description = "Read-only role the pull request workflow assumes for terraform plan"
+  description = "Read-only role for terraform plan (pull requests and main)"
   value       = aws_iam_role.gha_plan.arn
 }

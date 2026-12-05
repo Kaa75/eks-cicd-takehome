@@ -67,6 +67,7 @@ credentials. After that, CI takes over.
      -var github_repo=<owner>/<repo> \
      -var 'api_allowed_cidrs=["<your-ip>/32"]' \
      -var 'cluster_admin_principal_arns=["<your-admin-role-arn>"]'
+   # optional: -var budget_email=<you@example.com> -var budget_limit_usd=150
    terraform output    # role ARNs and the ECR URL for step 2
    ```
 2. In GitHub → Settings → Secrets and variables → Actions → **Variables**, set:
@@ -81,8 +82,15 @@ credentials. After that, CI takes over.
    | `AWS_TERRAFORM_ROLE_ARN` | output `gha_terraform_role_arn` |
    | `AWS_DEPLOY_ROLE_ARN` | output `gha_deploy_role_arn` |
    | `ECR_REPOSITORY` | `takehome-api` (name only, not the URL) |
+   | `CLUSTER_ADMIN_ARNS` | `["<your-admin-role-arn>"]`, same as the first apply |
+   | `BUDGET_LIMIT_USD` | only if you changed it from 150 |
 
    These are not secrets: role ARNs only work from this repo through OIDC.
+
+   If you set a budget email, add it as the **secret** `BUDGET_EMAIL`, because logs of a
+   public repository are public. CI must receive the same inputs as the first apply:
+   a missing `CLUSTER_ADMIN_ARNS` or `BUDGET_EMAIL` means CI removes the admin access
+   entry or the budget.
 3. GitHub → Settings → Environments → `production` → **Required reviewers**: add
    yourself (and ideally one more person). Tick "Prevent self-review" if you have two.
 4. Open a PR that touches `infra/`. `pr.yml` runs `terraform plan` with the read-only
@@ -108,7 +116,7 @@ Each role's trust policy checks two claims:
 
 | Role | Trusted `sub` | Permissions |
 |---|---|---|
-| `gha-plan` | `repo:<owner>/<repo>:pull_request` | `ReadOnlyAccess` + `kms:Decrypt` for state via S3 |
+| `gha-plan` | `repo:<owner>/<repo>:pull_request` or `...:ref:refs/heads/main` | `ReadOnlyAccess` + `kms:Decrypt` for state via S3 |
 | `gha-deploy` | `repo:<owner>/<repo>:ref:refs/heads/main` | push to one ECR repo, `eks:DescribeCluster`; inside the cluster: `edit` in namespace `app` only |
 | `gha-terraform` | `repo:<owner>/<repo>:environment:production` | `AdministratorAccess` (Terraform creates IAM and KMS), gated by the required reviewer |
 

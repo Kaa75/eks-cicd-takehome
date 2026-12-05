@@ -1,6 +1,7 @@
 # Optional cost guard-rail: created only when an alert email is given.
 resource "aws_budgets_budget" "monthly" {
-  count = var.budget_email == "" ? 0 : 1
+  # Only "is it empty?" is revealed, never the address.
+  count = nonsensitive(var.budget_email == "") ? 0 : 1
 
   name         = "${var.project}-monthly"
   budget_type  = "COST"

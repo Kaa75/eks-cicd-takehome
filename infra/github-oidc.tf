@@ -119,8 +119,9 @@ resource "aws_iam_role" "gha_terraform" {
 }
 
 # ---------------------------------------------------------------------------
-# gha-plan: used by the pull request workflow for "terraform plan". Read-only:
-# PR code is not reviewed yet, so it must not be able to change anything.
+# gha-plan: used for "terraform plan" on pull requests (pr.yml) and on main before the
+# approval gate (terraform.yml). Read-only: PR code is not reviewed yet, so it must not
+# be able to change anything.
 # ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "gha_plan_trust" {
@@ -138,11 +139,15 @@ data "aws_iam_policy_document" "gha_plan_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Pull requests in this repository. PRs from forks get no OIDC token at all.
+    # Pull requests in this repository, and its main branch. Either value matches; no
+    # wildcards. PRs from forks get no OIDC token at all.
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc}:sub"
-      values   = ["repo:${var.github_repo}:pull_request"]
+      values = [
+        "repo:${var.github_repo}:pull_request",
+        "repo:${var.github_repo}:ref:refs/heads/main",
+      ]
     }
   }
 }
