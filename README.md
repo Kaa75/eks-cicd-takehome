@@ -76,6 +76,7 @@ Logs are JSON, one line per request. The secret value is never logged; only
 - [Helm](https://helm.sh/) 4.x
 - Python 3.12, for unit tests only
 - bash (on Windows: Git Bash)
+- [jq](https://jqlang.org/), used by `scripts/rollback.sh` (on Windows: `winget install jqlang.jq`)
 - Terraform ≥ 1.10, for the infra checks only (built with 1.14)
 
 k6 runs from its Docker image, so it needs no install.
