@@ -61,15 +61,20 @@ jobs:
       - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
       - run: tflint --recursive --chdir infra
       # A real plan needs an AWS account: skipped in Option 2 (AWS_ENABLED unset).
+      # Also skipped for PRs from forks: GitHub gives them no OIDC token.
       # See docs/aws-path.md, "Terraform plan and apply".
       - name: AWS credentials (read-only plan role, OIDC)
-        if: vars.AWS_ENABLED == 'true'
+        if: >-
+          vars.AWS_ENABLED == 'true' && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: terraform plan
-        if: vars.AWS_ENABLED == 'true'
+        if: >-
+          vars.AWS_ENABLED == 'true' && (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
         working-directory: infra
         env:
           TF_VAR_region: ${{ vars.AWS_REGION }}
