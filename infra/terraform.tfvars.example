@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored) and replace the placeholders.
+# CI does not read this file: the workflows pass the same inputs as TF_VAR_*.
+
+# Required: no default.
+region            = "eu-west-1"
+github_repo       = "owner/name"        # repository allowed to assume the CI roles
+api_allowed_cidrs = ["203.0.113.10/32"] # your public IP as /32; 0.0.0.0/0 is rejected
+
+# Optional: remove the leading "#" to override. Other defaults are in variables.tf.
+# cluster_admin_principal_arns = ["arn:aws:iam::123456789012:user/you"]
+# budget_email                 = "you@example.com"
+# budget_limit_usd             = 150

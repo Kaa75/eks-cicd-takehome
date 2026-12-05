@@ -28,10 +28,8 @@ terraform apply -var region=eu-west-1 -var state_bucket_name=<unique-name>
 cd ..
 cp backend.hcl.example backend.hcl   # fill in; backend.hcl is git-ignored
 terraform init -backend-config=backend.hcl
-terraform plan \
-  -var region=eu-west-1 \
-  -var github_repo=<owner>/<repo> \
-  -var 'api_allowed_cidrs=["<your-ip>/32"]'
+cp terraform.tfvars.example terraform.tfvars   # fill in; terraform.tfvars is git-ignored
+terraform plan
 ```
 
 After apply, set the secret value out of band so it never enters Git or state:
