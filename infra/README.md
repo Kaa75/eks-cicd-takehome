@@ -12,7 +12,7 @@ secret, and an optional budget alert. Under cost Option 2 this code is checked
 | `eks.tf` | EKS cluster, node group, add-ons, access entries |
 | `kms.tf` | Customer-managed key for ECR, the secret and log groups |
 | `ecr.tf` | Image repository |
-| `github-oidc.tf` | OIDC provider and the `gha-deploy` / `gha-terraform` roles |
+| `github-oidc.tf` | OIDC provider and the `gha-plan` / `gha-deploy` / `gha-terraform` roles |
 | `app-secret.tf` | Secrets Manager secret and its Pod Identity role |
 | `budget.tf` | Monthly budget alert (only if `budget_email` is set) |
 
@@ -52,6 +52,8 @@ Check without AWS credentials: `terraform fmt -check -recursive && terraform ini
   Terraform 1.10+ for everyone who runs it.
 - **No hard-coded account, region or credentials**: region and repo are variables, account
   ID and partition come from data sources, CI gets credentials through GitHub OIDC.
+- **`gha-plan` is read-only** and trusted for this repository's pull requests and `main`,
+  where `terraform.yml` plans before the approval gate.
 - **`gha-terraform` has AdministratorAccess**: Terraform creates IAM, KMS and EKS, so a narrow
   policy is long to write and maintain. The control is the trust policy: only jobs in the
   `production` GitHub environment (required reviewer) can assume it.

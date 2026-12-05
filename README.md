@@ -258,6 +258,11 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
   ECR push, EKS deploy, Pod Identity, ALB.
 - No EKS deploy step yet. `deploy.yml` pushes to ECR when AWS is on, but does not deploy
   to EKS. The step is written out in docs/aws-path.md §5.
+- GitHub-hosted runners cannot reach the EKS API as configured: the public endpoint
+  allows only the CIDRs in `api_allowed_cidrs`. The deploy step needs a runner inside
+  the VPC, or a temporary rule for the runner's address (aws-path.md §5).
+- `values-eks.yaml` is not rendered or scanned in CI. A mistake there would show only
+  on EKS.
 - Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
   Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.
 - NetworkPolicy is not enforced on my laptop (kindnet on the WSL2 5.15 kernel). It is

@@ -41,6 +41,16 @@ readable.
 *What about a fork?* Its `sub` names the fork's repo and is refused. A PR from this
 repo gets `...:pull_request` and can only assume the read-only plan role.
 
+**What stops someone pushing straight to `main`?** A ruleset on `main`: pull request
+required, the four `pr.yml` checks must pass, no force push or deletion, no bypass. It
+matters because a push to `main` deploys and the AWS roles trust `main`. Zero required
+approvals because I work alone; a team would require one, plus CODEOWNERS.
+
+**Why does CI pass the admin ARNs and budget email to Terraform?** Terraform compares
+the code and inputs with the state. A missing input falls back to its empty default,
+which means "remove it". CI must get the same inputs as the first manual apply. The
+email is a secret because logs of a public repository are public.
+
 **How does rollback work? What if there were a DB migration?** Helm keeps revisions.
 `rollback.sh` picks the newest earlier revision whose status is `deployed` or
 `superseded`, never `failed`.
@@ -127,7 +137,8 @@ IAM and CSI wiring not written. Be upfront, and point at aws-path.md.
 
 ## Live-change drills (aim: under 10 minutes each)
 
-Show the loop each time: change → PR → checks green → merge → deploy run → verify.
+Show the loop each time: change → branch → PR → checks green → merge → deploy run →
+verify. `main` rejects direct pushes.
 
 | Change | Where | Verify |
 |---|---|---|
@@ -135,7 +146,7 @@ Show the loop each time: change → PR → checks green → merge → deploy run
 | Min replicas 2 → 3 | `autoscaling.minReplicas` (not `replicas`: the HPA owns the count) | 3 pods; PDB still `minAvailable 1` |
 | New config value as env var | add to `config:` in values.yaml, `configmap.yaml`, env in `deployment.yaml` | `kubectl exec` → `env`; or expose it in `/` and add a test |
 | New endpoint, e.g. `/info` | `app/main.py` + test in `test_main.py`; add to the ingress path list if public | `pytest`; smoke test; `curl localhost:8081/info` |
-| Make Trivy also block HIGH | `pr.yml` and `deploy.yml`: `severity: CRITICAL,HIGH` on the gate step | the PR job still green (no fixable HIGH today) |
+| Make Trivy also block HIGH | `pr.yml` and `deploy.yml`: `severity: CRITICAL,HIGH` on the gate step | the PR job stays green (no fixable HIGH on 2026-12-05; re-check before the call) |
 | Allow deploys from tags `v*` too | OIDC trust `sub` add `repo:<r>:ref:refs/tags/v*` with `StringLike`; `deploy.yml` `on.push.tags` | `terraform validate`; explain why `StringLike` is needed |
 | Restrict API endpoint to a new CIDR | `API_ALLOWED_CIDRS` var / `api_allowed_cidrs` | validation refuses `0.0.0.0/0` |
 | Second node group (e.g. spot) | `eks_managed_node_groups` in `infra/eks.tf`, `capacity_type = "SPOT"` | `terraform validate` + plan |
