@@ -200,6 +200,14 @@ subnets.
    Then move the kind steps behind `if: vars.AWS_ENABLED != 'true'`. `rollback.sh`
    only talks to Helm and kubectl. Give it the public URL for its smoke test:
    `SMOKE_URL=https://<host> scripts/rollback.sh`.
+   **Runner network access.** The API server accepts only the CIDRs in
+   `api_allowed_cidrs`, and GitHub-hosted runners have changing addresses, so
+   `kubectl` and `helm` from them would time out. Choose one before adding the step:
+   - a self-hosted runner inside the VPC, using the private endpoint (preferred, and
+     then the public endpoint can be turned off);
+   - or, in the job, add the runner's `/32` with `aws eks update-cluster-config` and
+     remove it in an `always()` step. This needs extra IAM rights for `gha-deploy`,
+     and Terraform would see the change as drift.
 5. **DNS.** Point `<host>` at the ALB (`kubectl -n app get ingress app` shows its name),
    using a Route 53 alias or a CNAME.
 
