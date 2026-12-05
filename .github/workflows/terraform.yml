@@ -53,6 +53,11 @@ jobs:
           TF_VAR_region: ${{ vars.AWS_REGION }}
           TF_VAR_github_repo: ${{ github.repository }}
           TF_VAR_api_allowed_cidrs: ${{ vars.API_ALLOWED_CIDRS }}
+          # Same inputs as the first manual apply, or CI would remove the admin access
+          # entries and the budget. The fallbacks keep unset variables valid.
+          TF_VAR_cluster_admin_principal_arns: ${{ vars.CLUSTER_ADMIN_ARNS || '[]' }}
+          TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }} # a secret: logs are public
+          TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD || '150' }}
         run: |
           terraform init -input=false -reconfigure \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
@@ -94,6 +99,11 @@ jobs:
           TF_VAR_region: ${{ vars.AWS_REGION }}
           TF_VAR_github_repo: ${{ github.repository }}
           TF_VAR_api_allowed_cidrs: ${{ vars.API_ALLOWED_CIDRS }}
+          # Same inputs as the first manual apply, or CI would remove the admin access
+          # entries and the budget. The fallbacks keep unset variables valid.
+          TF_VAR_cluster_admin_principal_arns: ${{ vars.CLUSTER_ADMIN_ARNS || '[]' }}
+          TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }} # a secret: logs are public
+          TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD || '150' }}
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
