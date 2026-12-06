@@ -13,7 +13,15 @@ Proof of the running system is in [docs/proof/](docs/proof/):
 
 - deploy output: pods, HPA, curl;
 - a rollback demo from CI;
-- stress test results.
+- stress test results;
+- screenshots in [docs/imgs/](docs/imgs/):
+  - `CICD.png`: workflow runs on `main` and pull requests;
+  - `CICD2.png`: a Terraform run approved in the `production` environment;
+  - `Graphana1.png`, `Graphana2.png`: dashboard during the stress test (requests, latency,
+    HPA 2 to 5, CPU, memory);
+  - `Trivy.png`, `Trivy1.png`, `Trivy2.png`: the Trivy gate demo
+    (`scripts/trivy-gate-demo.sh`): clean app image, a fixable CRITICAL that fails with
+    exit code 1, and the unfixed-vulnerability check.
 
 ## Repository layout
 
@@ -28,7 +36,7 @@ deploy/secret.example.yaml  shape of the app Secret, placeholder value only
 scripts/            kind cluster up/down, deploy, smoke test, rollback, NetworkPolicy test
 observability/      Prometheus + Grafana on kind: dashboard and alert rules
 loadtest/           k6 stress tests (autoscaling, zero-downtime rollout)
-docs/               architecture, AWS path, proof, interview notes
+docs/               architecture, AWS path, proof, screenshots
 ```
 
 `scripts/`, `observability/` and `loadtest/` are additions to the suggested layout. Each
@@ -295,5 +303,5 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | Terraform (VPC, EKS, ECR, OIDC, secret, bootstrap) | 1:00 |
 | CI workflows, getting PRs green, rollback fix | 1:00 |
 | Observability (Prometheus, Grafana, alerts) and stress tests | 1:15 |
-| Docs (README, architecture, AWS path, interview notes) | 0:45 |
+| Docs (README, architecture, AWS path) | 0:45 |
 | After the core: breakpoint and overload tests, rate limit, dependency pin fix | 1:00 |
