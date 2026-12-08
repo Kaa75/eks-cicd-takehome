@@ -91,11 +91,21 @@ credentials. After that, CI takes over.
    public repository are public. CI must receive the same inputs as the first apply:
    a missing `CLUSTER_ADMIN_ARNS` or `BUDGET_EMAIL` means CI removes the admin access
    entry or the budget.
+   Also add the **secret** `TF_PLAN_PASSPHRASE`, a long random value
+   (`openssl rand -base64 32`). `terraform.yml` encrypts the saved plan with it before
+   uploading it as an artifact: a plan file holds sensitive values in clear text, and
+   anyone signed in to GitHub can download a public repository's artifacts.
 3. GitHub → Settings → Environments → `production` → **Required reviewers**: add
    yourself (and ideally one more person). Tick "Prevent self-review" if you have two.
 4. Open a PR that touches `infra/`. `pr.yml` runs `terraform plan` with the read-only
    `gha-plan` role (`-lock=false`, since it never writes). Merge it. `terraform.yml`
-   plans again and the `apply` job waits for approval.
+   plans again on `main`, saves that plan, and the `apply` job waits for approval. Read
+   the plan in the run summary, then approve: the job applies that saved file.
+
+**If apply fails with "Saved plan is stale"**, the state changed after the plan was made
+(another apply). Choose **Re-run all jobs**, read the new plan and approve again.
+Re-running only the failed job would reuse the old plan and fail again. A change made by
+hand in the AWS console does not change the state, so it is not detected this way.
 
 **Verify.** The PR log shows a plan. The `apply` job shows "Waiting for review".
 After approval, `terraform plan` locally shows "No changes".
