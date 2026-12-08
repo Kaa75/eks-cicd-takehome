@@ -23,6 +23,10 @@ module "eks" {
 
   # Envelope-encrypt Kubernetes Secrets in etcd with a KMS key the module creates.
   create_kms_key = true
+  # Name the key's administrators. The module's default is "whoever runs the plan",
+  # and CI applies a plan made by gha-plan: pull requests can assume that role, so it
+  # must not end up administering the key.
+  kms_key_administrators = concat([aws_iam_role.gha_terraform.arn], var.cluster_admin_principal_arns)
   encryption_config = {
     resources = ["secrets"]
   }

@@ -138,8 +138,9 @@ scripts/rollback.sh                   # roll back to the last good Helm revision
    After a good deploy it ships a release whose readiness always fails. Helm `--wait`
    times out while the old pods keep serving, then `rollback.sh` restores the last good
    revision. Output: [docs/proof/rollback-proof.txt](docs/proof/rollback-proof.txt).
-4. Infra: `terraform.yml` plans on changes to `infra/`. The `apply` job uses GitHub
-   environment `production`, which needs a reviewer's approval.
+4. Infra: `terraform.yml` plans on changes to `infra/` and saves the plan. The `apply`
+   job uses GitHub environment `production`, which needs a reviewer's approval, and
+   applies that saved plan. If the state changed since, it fails as stale.
 
 **On AWS:** follow [docs/aws-path.md](docs/aws-path.md) sections 1 to 6 in order:
 
@@ -221,6 +222,7 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | **Community Terraform modules** (vpc, eks), pinned | Hundreds of resources with sharp edges, widely reviewed. This repo holds only our decisions | Less control over internals; upgrades need reading changelogs |
 | **One NAT gateway** | About half the NAT cost | Private subnets lose egress if that AZ fails |
 | **S3 native state locking** (no DynamoDB) | One fewer resource to create, pay for and secure | Needs Terraform ≥ 1.10 |
+| **Apply the approved plan file**, passed between jobs as an encrypted artifact | What is applied is exactly what the reviewer read; a stale plan fails. Encrypted because a plan holds sensitive values and artifacts of a public repo can be downloaded | One more secret (`TF_PLAN_PASSPHRASE`). "Stale" means the state changed: a change made by hand in the console is not detected |
 | **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR and `main` (read-only plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
 | **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Private-only endpoint would need a VPN or runners in the VPC |
 | **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
