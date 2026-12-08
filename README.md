@@ -227,7 +227,7 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | **Apply the approved plan file**, passed between jobs as an encrypted artifact | What is applied is exactly what the reviewer read; a stale plan fails. Encrypted because a plan holds sensitive values and artifacts of a public repo can be downloaded | One more secret (`TF_PLAN_PASSPHRASE`). "Stale" means the state changed: a change made by hand in the console is not detected |
 | **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR and `main` (plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
 | **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Turning the public endpoint off entirely would need a VPN for humans (CI already uses a runner in the VPC) |
-| **CodeBuild runner inside the VPC** for the EKS deploy | The runner goes to the cluster, over the private endpoint: CI never changes who may reach the API, and the deploy role gains no cluster rights | More infrastructure than opening the runner's IP for a moment. Public repo: fork workflows must need approval, or they could use the runner (aws-path.md §5) |
+| **CodeBuild runner inside the VPC** for the EKS deploy | The runner goes to the cluster, over the private endpoint: CI never changes who may reach the API, and the deploy role gains no cluster rights | More infrastructure than opening the runner's IP for a moment. Public repo, so the runner is guarded outside the workflow files: AWS starts it only for the owner's GitHub account, and fork workflows need approval (aws-path.md §5) |
 | **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
 | **`main` protected** by a repository ruleset: pull request required, all four `pr.yml` checks must pass, no force push or deletion, no bypass | A push to `main` deploys, and the AWS roles trust `main`, so nothing may reach it unchecked | Zero required approvals because I work alone; a team would require one, plus CODEOWNERS for `infra/` and `.github/` |
 | **All actions pinned by commit SHA**, read-only default token, Dependabot | A moved tag cannot inject code into the pipeline; Dependabot keeps pins fresh | SHA pins need the bot to stay current |
@@ -295,7 +295,8 @@ credentials. So the role should read as little as possible.
 - Nothing was applied to AWS (Option 2). That means none of these ran: real plan/apply,
   ECR push, EKS deploy, Pod Identity, ALB.
 - The `deploy-eks` job and the CodeBuild runner it uses have never run: they are checked
-  only as code. The one-time setup is in docs/aws-path.md §5.
+  only as code. The one-time setup is in docs/aws-path.md §5, including the test of the
+  filter that limits who can start the runner.
 - The plan role's custom policy has never met a real plan (see section 5).
 - Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
   Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.

@@ -1,7 +1,8 @@
 # Accepted trivy config findings, each with the reason. Use: trivy config --ignorefile infra/.trivyignore infra/
 
-# EKS public endpoint: needed so GitHub-hosted runners and admins can reach the API.
-# Restricted to var.api_allowed_cidrs (0.0.0.0/0 is refused by validation); private access is on too.
+# EKS public endpoint: needed so admins can reach the API without a VPN (CI uses the private
+# endpoint from its runner in the VPC). Restricted to var.api_allowed_cidrs (0.0.0.0/0 is
+# refused by validation); private access is on too.
 AVD-AWS-0040
 
 # Control-plane logs: api, audit and authenticator are on. controllerManager and scheduler add
@@ -10,6 +11,7 @@ AVD-AWS-0038
 
 # Node egress to 0.0.0.0/0 (EKS module default): nodes pull images from ECR and call AWS APIs
 # through the NAT gateway. Pinning AWS endpoint IP ranges is not practical without VPC endpoints.
+# The CI runner (runner.tf) has the same need, on port 443 only: AWS APIs and GitHub.
 AVD-AWS-0104
 
 # State bucket access logging: needs a second bucket for logs. Access to state is already

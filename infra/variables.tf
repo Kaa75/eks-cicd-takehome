@@ -37,6 +37,18 @@ variable "codeconnection_arn" {
   type        = string
 }
 
+variable "runner_actor_ids" {
+  description = "Numeric GitHub account IDs whose jobs may start the CI runner (gh api user -q .id)"
+  type        = list(string)
+
+  validation {
+    condition = length(var.runner_actor_ids) > 0 && alltrue([
+      for id in var.runner_actor_ids : can(regex("^[0-9]+$", id))
+    ])
+    error_message = "runner_actor_ids needs at least one numeric GitHub account ID."
+  }
+}
+
 variable "project" {
   description = "Name prefix and Project tag for all resources"
   type        = string

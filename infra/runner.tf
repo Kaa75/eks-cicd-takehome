@@ -5,9 +5,10 @@
 # The runner has no rights on the cluster or on ECR: the job gets those from the
 # gha-deploy role through OIDC, exactly as on a GitHub-hosted runner.
 #
-# Public repository: before AWS_ENABLED is turned on, set GitHub to require approval for
-# all external contributors (docs/aws-path.md section 5), or a pull request from a fork
-# could run its own code on this runner.
+# Public repository: anyone can open a pull request with a workflow that asks for this
+# runner. Two controls outside the workflow files stop that: the webhook below starts a
+# runner only for the accounts in var.runner_actor_ids, and GitHub requires approval
+# before a fork's workflows run at all (docs/aws-path.md section 5).
 
 resource "aws_security_group" "runner" {
   name        = "${var.project}-runner"
@@ -163,6 +164,14 @@ resource "aws_codebuild_webhook" "runner" {
     filter {
       type    = "WORKFLOW_NAME"
       pattern = "^deploy$"
+    }
+
+    # The security control: only jobs triggered by these GitHub accounts (the sender of
+    # the webhook event) get a runner. A pull request cannot change this, it is set in
+    # AWS. Any other account's job stays queued and no container starts.
+    filter {
+      type    = "ACTOR_ACCOUNT_ID"
+      pattern = "^(${join("|", var.runner_actor_ids)})$"
     }
   }
 }
