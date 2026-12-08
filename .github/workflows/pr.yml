@@ -139,13 +139,21 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint deploy/chart --set image.tag=ci
-      - name: trivy config on rendered chart
+      # Both value sets are checked: the defaults (kind) and the EKS overrides. A
+      # mistake in values-eks.yaml would otherwise show only on a real cluster.
+      - name: helm lint (kind and EKS values)
+        run: |
+          helm lint deploy/chart --set image.tag=ci
+          helm lint deploy/chart --set image.tag=ci -f deploy/chart/values-eks.yaml
+      - name: trivy config on rendered chart (kind and EKS values)
         run: |
           helm template app deploy/chart --set image.tag=ci > rendered.yaml
+          helm template app deploy/chart --set image.tag=ci -f deploy/chart/values-eks.yaml > rendered-eks.yaml
           trivy config --severity HIGH,CRITICAL --exit-code 1 rendered.yaml
+          trivy config --severity HIGH,CRITICAL --exit-code 1 rendered-eks.yaml
       # Schema check: catches typos Kubernetes would only reject at deploy time.
-      - name: kubeconform
+      - name: kubeconform (kind and EKS values)
         run: |
           docker run --rm -v "$PWD:/w" -w /w ghcr.io/yannh/kubeconform:v0.8.0 \
-            -strict -summary -kubernetes-version 1.34.0 -ignore-missing-schemas rendered.yaml
+            -strict -summary -kubernetes-version 1.34.0 -ignore-missing-schemas \
+            rendered.yaml rendered-eks.yaml

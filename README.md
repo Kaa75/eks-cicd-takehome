@@ -125,7 +125,8 @@ scripts/rollback.sh                   # roll back to the last good Helm revision
    - app lint and tests;
    - Terraform fmt, validate and tflint (plan when AWS is on);
    - image build with a Trivy gate;
-   - gitleaks, `trivy config`, `helm lint` and kubeconform.
+   - gitleaks, `trivy config`, `helm lint` and kubeconform, on the chart with both the
+     kind values and `values-eks.yaml`.
 2. Merge. `deploy.yml` builds the image tagged with the commit SHA, runs the Trivy gate,
    creates a kind cluster, deploys with `helm --wait`, then runs:
    - a smoke test that checks the served version equals the SHA;
@@ -271,8 +272,6 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 - GitHub-hosted runners cannot reach the EKS API as configured: the public endpoint
   allows only the CIDRs in `api_allowed_cidrs`. The deploy step needs a runner inside
   the VPC, or a temporary rule for the runner's address (aws-path.md §5).
-- `values-eks.yaml` is not rendered or scanned in CI. A mistake there would show only
-  on EKS.
 - Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
   Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.
 - NetworkPolicy is not enforced on my laptop (kindnet on the WSL2 5.15 kernel). It is
