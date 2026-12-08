@@ -68,7 +68,10 @@ credentials. After that, CI takes over.
      -var state_bucket_name=<bucket from section 1> \
      -var 'api_allowed_cidrs=["<your-ip>/32"]' \
      -var 'cluster_admin_principal_arns=["<your-admin-role-arn>"]' \
-     -var codeconnection_arn=<arn>   # create the connection first: section 5, step 1
+     -var codeconnection_arn=<arn> \
+     -var 'runner_actor_ids=["<repository owner id>"]'
+   # codeconnection_arn: create the connection first (section 5, step 1)
+   # owner id: gh api repos/<owner>/<repo> -q .owner.id (CI passes the same value itself)
    # optional: -var budget_email=<you@example.com> -var budget_limit_usd=150
    terraform output    # role ARNs and the ECR URL for step 2
    ```
@@ -194,11 +197,17 @@ runs on a **CodeBuild-hosted GitHub Actions runner inside the VPC** (`infra/runn
    Settings → Connections → create a GitHub connection and authorize it for this
    repository. Pass its ARN as `codeconnection_arn` (GitHub variable
    `CODECONNECTION_ARN`).
-2. **Protect the runner from forks.** GitHub → Settings → Actions → General → **Require
-   approval for all external contributors**. The repository is public: without this, a
-   pull request from a fork could ask for the runner and run its own code inside the
-   VPC. Do this before turning on `AWS_ENABLED`, and never approve a fork's run that
-   changes `.github/`.
+2. **Protect the runner.** The repository is public, and any workflow file can ask for
+   the runner. Two controls that a pull request cannot edit:
+   - **GitHub:** Settings → Actions → General → **Require approval for all external
+     contributors** (already set on this repository). A fork's workflows do not run until
+     you approve them. Never approve a run that changes `.github/`.
+   - **AWS:** the webhook has an `ACTOR_ACCOUNT_ID` filter (`runner_actor_ids`), so only
+     jobs triggered by the repository owner start a runner. Add a teammate's ID to the
+     list to let them deploy. AWS documents this filter type but does not say how it
+     behaves for runner jobs, so **test it once**: after the first apply, a run started by
+     the owner must get a runner, and one started by another account must stay queued
+     with no new build in the CodeBuild project.
 3. **Certificate.** Request an ACM certificate for your host name in the cluster's region
    and validate it by DNS.
 4. **AWS Load Balancer Controller** (by a cluster admin). It needs an IAM role:

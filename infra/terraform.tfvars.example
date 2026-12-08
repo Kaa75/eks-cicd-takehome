@@ -8,6 +8,7 @@ api_allowed_cidrs = ["203.0.113.10/32"] # your public IP as /32; 0.0.0.0/0 is re
 state_bucket_name = "your-unique-state-bucket" # same bucket as in backend.hcl
 # GitHub connection of the CI runner (docs/aws-path.md section 5).
 codeconnection_arn = "arn:aws:codeconnections:eu-west-1:123456789012:connection/00000000-0000-0000-0000-000000000000"
+runner_actor_ids   = ["1234567"] # GitHub accounts allowed to start the runner: gh api user -q .id
 
 # Optional: remove the leading "#" to override. Other defaults are in variables.tf.
 # cluster_admin_principal_arns = ["arn:aws:iam::123456789012:user/you"]
