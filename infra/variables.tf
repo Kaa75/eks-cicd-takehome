@@ -27,6 +27,11 @@ variable "api_allowed_cidrs" {
   }
 }
 
+variable "codeconnection_arn" {
+  description = "AWS CodeConnections connection to GitHub, created and authorized once in the console (used by the CI runner)"
+  type        = string
+}
+
 variable "project" {
   description = "Name prefix and Project tag for all resources"
   type        = string

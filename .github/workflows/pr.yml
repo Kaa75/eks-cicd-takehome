@@ -85,6 +85,7 @@ jobs:
           TF_VAR_cluster_admin_principal_arns: ${{ vars.CLUSTER_ADMIN_ARNS || '[]' }}
           TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }} # a secret: logs are public
           TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD || '150' }}
+          TF_VAR_codeconnection_arn: ${{ vars.CODECONNECTION_ARN }}
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \

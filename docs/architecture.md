@@ -58,6 +58,8 @@ flowchart LR
     private --> nat
   end
 
+  gh -->|deploy-eks job| runner[CodeBuild runner<br/>in the private subnets]
+  runner -->|private API endpoint| eks
   alb -->|pod IPs| pods
   pods -.image pull.-> ecr
   pia -->|app role: GetSecretValue<br/>on one secret| sm[(Secrets Manager)]
@@ -77,8 +79,9 @@ flowchart LR
 
 1. PR: lint, tests, Terraform checks, image build + Trivy, secret/IaC/manifest scans.
 2. Merge to `main`: build image tagged with the commit SHA → Trivy gate → (EKS: push to
-   ECR) → `helm upgrade --install --wait` → smoke test checks the served `version`
-   equals the SHA.
+   ECR) → `helm upgrade --install --wait` on kind → smoke test checks the served
+   `version` equals the SHA. With `AWS_ENABLED`, a second job then does the same on EKS
+   from a runner inside the VPC.
 3. Smoke test or rollout fails → `scripts/rollback.sh` rolls back to the newest earlier
    revision that was `deployed` or `superseded` and smoke-tests it again. The job
    still ends red, so a failed release is visible.

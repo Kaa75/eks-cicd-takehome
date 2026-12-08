@@ -14,6 +14,16 @@ module "eks" {
   endpoint_public_access       = true
   endpoint_public_access_cidrs = var.api_allowed_cidrs
 
+  # The CI runner (runner.tf) reaches the API on the private endpoint.
+  security_group_additional_rules = {
+    runner_https = {
+      description              = "CI runner to the API server"
+      from_port                = 443
+      to_port                  = 443
+      source_security_group_id = aws_security_group.runner.id
+    }
+  }
+
   # Access entries only (no aws-auth ConfigMap): cluster access is managed through the
   # EKS API, audited in CloudTrail, and cannot be broken by a bad kubectl edit.
   authentication_mode = "API"

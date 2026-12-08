@@ -15,6 +15,7 @@ secret, and an optional budget alert. Under cost Option 2 this code is checked
 | `github-oidc.tf` | OIDC provider and the `gha-plan` / `gha-deploy` / `gha-terraform` roles |
 | `app-secret.tf` | Secrets Manager secret and its Pod Identity role |
 | `budget.tf` | Monthly budget alert (only if `budget_email` is set) |
+| `runner.tf` | CodeBuild runner inside the VPC, used by the EKS deploy job |
 
 ## Run it
 
