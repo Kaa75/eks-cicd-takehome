@@ -10,6 +10,11 @@ output "cluster_endpoint" {
   value       = module.eks.cluster_endpoint
 }
 
+output "ci_runner_project" {
+  description = "CodeBuild project of the in-VPC runner (runs-on label in deploy.yml)"
+  value       = aws_codebuild_project.runner.name
+}
+
 output "ecr_repository_url" {
   description = "Push target for the app image"
   value       = aws_ecr_repository.app.repository_url

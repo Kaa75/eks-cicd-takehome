@@ -66,7 +66,8 @@ credentials. After that, CI takes over.
      -var region=<region> \
      -var github_repo=<owner>/<repo> \
      -var 'api_allowed_cidrs=["<your-ip>/32"]' \
-     -var 'cluster_admin_principal_arns=["<your-admin-role-arn>"]'
+     -var 'cluster_admin_principal_arns=["<your-admin-role-arn>"]' \
+     -var codeconnection_arn=<arn>   # create the connection first: section 5, step 1
    # optional: -var budget_email=<you@example.com> -var budget_limit_usd=150
    terraform output    # role ARNs and the ECR URL for step 2
    ```
@@ -83,6 +84,7 @@ credentials. After that, CI takes over.
    | `AWS_DEPLOY_ROLE_ARN` | output `gha_deploy_role_arn` |
    | `ECR_REPOSITORY` | `takehome-api` (name only, not the URL) |
    | `CLUSTER_ADMIN_ARNS` | `["<your-admin-role-arn>"]`, same as the first apply |
+   | `CODECONNECTION_ARN` | the GitHub connection (section 5), same as the first apply |
    | `BUDGET_LIMIT_USD` | only if you changed it from 150 |
 
    These are not secrets: role ARNs only work from this repo through OIDC.
@@ -168,17 +170,37 @@ into the kind node.
 
 ---
 
-## 5. Deploy to EKS (ingress, TLS, kubeconfig)
+## 5. Deploy to EKS (CI runner, ingress, TLS)
 
 **Why.** On EKS the ingress is an AWS Application Load Balancer with an ACM certificate
 (HTTPS). It sends traffic straight to pod IPs (`target-type: ip`) in the private
-subnets.
+subnets. The deploy itself is the `deploy-eks` job in `deploy.yml`, which runs only when
+`AWS_ENABLED` is `true`.
 
-**Steps.**
-1. **Certificate.** Request an ACM certificate for your host name in the cluster's
-   region, validate it by DNS, and put its ARN and host in `deploy/chart/values-eks.yaml`
-   (`ingress.host`, `alb.ingress.kubernetes.io/certificate-arn`).
-2. **AWS Load Balancer Controller** (one-time, by a cluster admin). It needs an IAM role:
+**How the job reaches the EKS API.** From outside the VPC the API accepts only the CIDRs
+in `api_allowed_cidrs`, and GitHub-hosted runners have changing addresses. So the job
+runs on a **CodeBuild-hosted GitHub Actions runner inside the VPC** (`infra/runner.tf`):
+
+- GitHub queues the job with the label `codebuild-takehome-runner-<run>-<attempt>`;
+- CodeBuild starts a fresh container in the private subnets, which takes that one job;
+- `kubectl` and `helm` use the cluster's **private endpoint**, allowed by one security
+  group rule from the runner (`infra/eks.tf`);
+- the runner's own IAM role has no EKS or ECR rights: the job gets the `gha-deploy` role
+  through OIDC.
+
+**Steps (one-time).**
+1. **GitHub connection**, before the first apply: AWS console → Developer Tools →
+   Settings → Connections → create a GitHub connection and authorize it for this
+   repository. Pass its ARN as `codeconnection_arn` (GitHub variable
+   `CODECONNECTION_ARN`).
+2. **Protect the runner from forks.** GitHub → Settings → Actions → General → **Require
+   approval for all external contributors**. The repository is public: without this, a
+   pull request from a fork could ask for the runner and run its own code inside the
+   VPC. Do this before turning on `AWS_ENABLED`, and never approve a fork's run that
+   changes `.github/`.
+3. **Certificate.** Request an ACM certificate for your host name in the cluster's region
+   and validate it by DNS.
+4. **AWS Load Balancer Controller** (by a cluster admin). It needs an IAM role:
    - Add to Terraform: an `aws_iam_role` trusted by `pods.eks.amazonaws.com`.
    - Attach the controller's published IAM policy.
    - Add an `aws_eks_pod_identity_association` for `kube-system/aws-load-balancer-controller`.
@@ -191,41 +213,34 @@ subnets.
      -n kube-system --set clusterName=takehome-eks --set vpcId=<vpc-id>
    ```
    The subnets already carry the `kubernetes.io/role/elb` tags the controller looks for.
-3. **Namespace** (one-time, by a cluster admin; `gha-deploy` cannot create namespaces):
+5. **Namespace** (by a cluster admin; `gha-deploy` cannot create namespaces):
    `kubectl apply -f deploy/namespace.yaml`.
-4. **Deploy step in `deploy.yml`.** Add after "Push image to ECR", guarded the same way.
-   Keep `serviceMonitor` off unless the Prometheus Operator is installed (section 8).
-   ```yaml
-   - name: Deploy to EKS
-     if: vars.AWS_ENABLED == 'true'
-     run: |
-       aws eks update-kubeconfig --name takehome-eks --region "${{ vars.AWS_REGION }}"
-       helm upgrade --install app deploy/chart -n app \
-         -f deploy/chart/values-eks.yaml \
-         --set image.repository="${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}" \
-         --set image.tag="${{ github.sha }}" \
-         --wait --timeout 5m
-       scripts/smoke-test.sh "${{ github.sha }}" "https://<host>"
-   ```
-   Then move the kind steps behind `if: vars.AWS_ENABLED != 'true'`. `rollback.sh`
-   only talks to Helm and kubectl. Give it the public URL for its smoke test:
-   `SMOKE_URL=https://<host> scripts/rollback.sh`.
-   **Runner network access.** The API server accepts only the CIDRs in
-   `api_allowed_cidrs`, and GitHub-hosted runners have changing addresses, so
-   `kubectl` and `helm` from them would time out. Choose one before adding the step:
-   - a self-hosted runner inside the VPC, using the private endpoint (preferred, and
-     then the public endpoint can be turned off);
-   - or, in the job, add the runner's `/32` with `aws eks update-cluster-config` and
-     remove it in an `always()` step. This needs extra IAM rights for `gha-deploy`,
-     and Terraform would see the change as drift.
-5. **DNS.** Point `<host>` at the ALB (`kubectl -n app get ingress app` shows its name),
-   using a Route 53 alias or a CNAME.
+6. **GitHub variables and secret** used by the job:
+
+   | Name | Value |
+   |---|---|
+   | variable `APP_HOST` | the host name, for example `app.example.com` |
+   | variable `ACM_CERTIFICATE_ARN` | the certificate from step 3 |
+   | secret `APP_API_KEY` | the app's key (until section 6 is in place) |
+
+7. **DNS**, after the first deploy: point the host at the ALB
+   (`kubectl -n app get ingress app` shows its name), with a Route 53 alias or a CNAME.
+   The first run's smoke test fails if DNS is not there yet: add the record and re-run.
+
+**What the job does:** connects, writes the Secret, `helm upgrade --install --wait` with
+`values-eks.yaml`, smoke-tests `https://<host>`, and rolls back if the deploy or the
+smoke test fails. It starts only after the kind job passed.
 
 **Verify.** `curl https://<host>/` returns `{"message":"hello from EKS","version":"<sha>"}`.
-`kubectl -n app get pods -o wide` shows pods on nodes in both AZs.
+`kubectl -n app get pods -o wide` shows pods on nodes in both AZs. The CodeBuild project
+shows one build per deploy.
+
+**Not run yet.** There is no AWS account behind this repository, so the runner and the
+job have been checked only as code (`terraform validate`, `trivy config`, `helm
+template`).
 
 **kind stand-in.** Traefik ingress on NodePort 30080, plain HTTP, mapped to
-`localhost:8081` by `scripts/kind-config.yaml`.
+`localhost:8081` by `scripts/kind-config.yaml`, deployed on a GitHub-hosted runner.
 
 ---
 
@@ -280,7 +295,7 @@ not in the pod.
    - In the Deployment:
      - a `csi` volume (`secrets-store.csi.k8s.io`, read-only), mounted at `/mnt/secrets`;
      - `serviceAccountName: app`, which the chart already sets.
-   - Stop creating `app-secret` in the workflow: the driver owns it now.
+   - Remove the "App secret" step of the `deploy-eks` job: the driver owns the Secret now.
 4. Deploy. The Secret appears after the first pod mounts the volume.
 
 **Verify.**

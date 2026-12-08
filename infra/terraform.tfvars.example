@@ -5,6 +5,8 @@
 region            = "eu-west-1"
 github_repo       = "owner/name"        # repository allowed to assume the CI roles
 api_allowed_cidrs = ["203.0.113.10/32"] # your public IP as /32; 0.0.0.0/0 is rejected
+# GitHub connection of the CI runner (docs/aws-path.md section 5).
+codeconnection_arn = "arn:aws:codeconnections:eu-west-1:123456789012:connection/00000000-0000-0000-0000-000000000000"
 
 # Optional: remove the leading "#" to override. Other defaults are in variables.tf.
 # cluster_admin_principal_arns = ["arn:aws:iam::123456789012:user/you"]

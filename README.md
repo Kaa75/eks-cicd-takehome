@@ -27,7 +27,7 @@ Proof of the running system is in [docs/proof/](docs/proof/):
 
 ```
 app/                service code, unit tests, Dockerfile
-infra/              Terraform: VPC, EKS, ECR, KMS, GitHub OIDC roles, app secret, budget
+infra/              Terraform: VPC, EKS, ECR, KMS, OIDC roles, app secret, budget, CI runner
 infra/bootstrap/    S3 bucket for remote state (run once)
 deploy/chart/       Helm chart (values.yaml = kind, values-eks.yaml = EKS overrides)
 deploy/namespace.yaml  namespace with Pod Security "restricted"
@@ -134,6 +134,8 @@ scripts/rollback.sh                   # roll back to the last good Helm revision
    - a wait for the HPA.
 
    It uploads the proof as an artifact. If the smoke test fails, it rolls back.
+   With `AWS_ENABLED`, a second job, `deploy-eks`, then deploys the same image to EKS
+   from a CodeBuild runner inside the VPC, with the same smoke test and rollback.
 3. **Rollback demo:** Actions → deploy → Run workflow → tick `simulate_bad_release`.
    After a good deploy it ships a release whose readiness always fails. Helm `--wait`
    times out while the old pods keep serving, then `rollback.sh` restores the last good
@@ -224,7 +226,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | **S3 native state locking** (no DynamoDB) | One fewer resource to create, pay for and secure | Needs Terraform ≥ 1.10 |
 | **Apply the approved plan file**, passed between jobs as an encrypted artifact | What is applied is exactly what the reviewer read; a stale plan fails. Encrypted because a plan holds sensitive values and artifacts of a public repo can be downloaded | One more secret (`TF_PLAN_PASSPHRASE`). "Stale" means the state changed: a change made by hand in the console is not detected |
 | **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR and `main` (read-only plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
-| **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Private-only endpoint would need a VPN or runners in the VPC |
+| **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Turning the public endpoint off entirely would need a VPN for humans (CI already uses a runner in the VPC) |
+| **CodeBuild runner inside the VPC** for the EKS deploy | The runner goes to the cluster, over the private endpoint: CI never changes who may reach the API, and the deploy role gains no cluster rights | More infrastructure than opening the runner's IP for a moment. Public repo: fork workflows must need approval, or they could use the runner (aws-path.md §5) |
 | **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
 | **`main` protected** by a repository ruleset: pull request required, all four `pr.yml` checks must pass, no force push or deletion, no bypass | A push to `main` deploys, and the AWS roles trust `main`, so nothing may reach it unchecked | Zero required approvals because I work alone; a team would require one, plus CODEOWNERS for `infra/` and `.github/` |
 | **All actions pinned by commit SHA**, read-only default token, Dependabot | A moved tag cannot inject code into the pipeline; Dependabot keeps pins fresh | SHA pins need the bot to stay current |
@@ -237,7 +240,7 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 1. **Turn on the AWS path**:
    - apply with state in S3;
    - real `terraform plan` on PRs;
-   - EKS deploy step with ALB + ACM TLS;
+   - first run of the EKS deploy job, with ALB + ACM TLS;
    - Secrets Manager via the CSI driver.
 
    Without this, nothing is in the cloud. All steps are in docs/aws-path.md.
@@ -256,8 +259,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
    same Terraform, promoting the same image digest. GitOps (Argo CD) for drift
    detection.
 6. **Network hardening**: VPC endpoints for ECR, S3, STS and Secrets Manager (less NAT
-   traffic, no internet path), a NAT gateway per AZ, WAF on the ALB, a private API
-   endpoint with CI runners in the VPC.
+   traffic, no internet path), a NAT gateway per AZ, WAF on the ALB, and the public API
+   endpoint turned off (CI already deploys through the private one).
 7. **Narrow `gha-terraform`** from AdministratorAccess to the services the stack
    uses, and use permission boundaries for the IAM roles it creates.
 8. **Backups and DR**: Velero for cluster state (the app is stateless, so this matters
@@ -269,11 +272,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 
 - Nothing was applied to AWS (Option 2). That means none of these ran: real plan/apply,
   ECR push, EKS deploy, Pod Identity, ALB.
-- No EKS deploy step yet. `deploy.yml` pushes to ECR when AWS is on, but does not deploy
-  to EKS. The step is written out in docs/aws-path.md §5.
-- GitHub-hosted runners cannot reach the EKS API as configured: the public endpoint
-  allows only the CIDRs in `api_allowed_cidrs`. The deploy step needs a runner inside
-  the VPC, or a temporary rule for the runner's address (aws-path.md §5).
+- The `deploy-eks` job and the CodeBuild runner it uses have never run: they are checked
+  only as code. The one-time setup is in docs/aws-path.md §5.
 - Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
   Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.
 - NetworkPolicy is not enforced on my laptop (kindnet on the WSL2 5.15 kernel). It is

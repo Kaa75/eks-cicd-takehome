@@ -2,8 +2,8 @@
 # test it, and roll back if anything fails.
 #
 # Option 2 (free): the cluster is kind, created inside this runner. The ECR
-# push is written but only runs when the repository variable AWS_ENABLED is
-# "true". The EKS deploy step is described in docs/aws-path.md section 5.
+# push and the deploy-eks job are written but only run when the repository
+# variable AWS_ENABLED is "true" (one-time setup: docs/aws-path.md section 5).
 name: deploy
 
 on:
@@ -160,3 +160,80 @@ jobs:
         with:
           name: deploy-proof-${{ github.sha }}
           path: proof/
+
+  # ---------- AWS path: deploy to EKS (skipped in Option 2) ----------
+  # Runs on a CodeBuild runner inside the VPC (infra/runner.tf): from outside, the EKS
+  # API only accepts api_allowed_cidrs, and GitHub-hosted runners are not in them.
+  # It starts only after the kind job passed, so a release that fails there never
+  # reaches EKS.
+  deploy-eks:
+    needs: deploy
+    if: vars.AWS_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: codebuild-takehome-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash # with pipefail: a failure inside a pipe fails the step
+    env:
+      APP_URL: https://${{ vars.APP_HOST }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: AWS credentials (deploy role, OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v1.34.1 # same minor version as the cluster
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # gha-deploy may edit the "app" namespace only (infra/eks.tf).
+      - name: Connect to the cluster
+        run: |
+          aws eks update-kubeconfig --name takehome-eks --region "$AWS_REGION"
+          kubectl -n app get deployments # fails early if the API is unreachable
+
+      # Until the Secrets Store CSI driver is wired (docs/aws-path.md section 6), the
+      # pipeline owns the Secret, as on kind.
+      - name: App secret
+        env:
+          API_KEY: ${{ secrets.APP_API_KEY }}
+        run: |
+          [[ -n "$API_KEY" ]] || { echo "::error::secret APP_API_KEY is not set"; exit 1; }
+          kubectl -n app create secret generic app-secret --from-literal=API_KEY="$API_KEY" \
+            --dry-run=client -o yaml |
+            kubectl -n app apply --server-side --force-conflicts -f -
+
+      - name: Deploy
+        id: release
+        env:
+          APP_HOST: ${{ vars.APP_HOST }}
+          ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          helm upgrade --install app deploy/chart --namespace app \
+            -f deploy/chart/values-eks.yaml \
+            --set image.repository="$account.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY" \
+            --set image.tag="$TAG" \
+            --set ingress.host="$APP_HOST" \
+            --set-string "ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=$ACM_CERTIFICATE_ARN" \
+            --wait --timeout 5m
+
+      - name: Smoke test through the load balancer
+        id: smoke
+        run: |
+          # A new load balancer takes a few minutes to answer on the first deploy.
+          for _ in $(seq 1 30); do
+            curl -sf -m 5 -o /dev/null "$APP_URL/healthz" && break
+            sleep 10
+          done
+          bash scripts/smoke-test.sh "$TAG" "$APP_URL"
+
+      - name: Roll back to the last good release
+        if: failure() && (steps.release.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        run: SMOKE_URL="$APP_URL" bash scripts/rollback.sh
