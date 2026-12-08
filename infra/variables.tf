@@ -27,6 +27,11 @@ variable "api_allowed_cidrs" {
   }
 }
 
+variable "state_bucket_name" {
+  description = "State bucket made by infra/bootstrap; the plan role may read only this stack's state in it"
+  type        = string
+}
+
 variable "codeconnection_arn" {
   description = "AWS CodeConnections connection to GitHub, created and authorized once in the console (used by the CI runner)"
   type        = string

@@ -46,7 +46,7 @@ jobs:
       - run: terraform fmt -check -recursive infra
       - run: terraform -chdir=infra init -backend=false -input=false && terraform -chdir=infra validate
 
-      - name: AWS credentials (read-only plan role, OIDC)
+      - name: AWS credentials (plan role, OIDC)
         if: vars.AWS_ENABLED == 'true'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -65,6 +65,7 @@ jobs:
           TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }} # a secret: logs are public
           TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD || '150' }}
           TF_VAR_codeconnection_arn: ${{ vars.CODECONNECTION_ARN }}
+          TF_VAR_state_bucket_name: ${{ vars.TF_STATE_BUCKET }}
         run: |
           terraform init -input=false -reconfigure \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \

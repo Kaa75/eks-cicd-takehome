@@ -65,6 +65,7 @@ credentials. After that, CI takes over.
    terraform apply \
      -var region=<region> \
      -var github_repo=<owner>/<repo> \
+     -var state_bucket_name=<bucket from section 1> \
      -var 'api_allowed_cidrs=["<your-ip>/32"]' \
      -var 'cluster_admin_principal_arns=["<your-admin-role-arn>"]' \
      -var codeconnection_arn=<arn>   # create the connection first: section 5, step 1
@@ -128,7 +129,7 @@ Each role's trust policy checks two claims:
 
 | Role | Trusted `sub` | Permissions |
 |---|---|---|
-| `gha-plan` | `repo:<owner>/<repo>:pull_request` or `...:ref:refs/heads/main` | `ReadOnlyAccess` + `kms:Decrypt` for state via S3 |
+| `gha-plan` | `repo:<owner>/<repo>:pull_request` or `...:ref:refs/heads/main` | describe/get actions for this stack's resource types, one state file and its key |
 | `gha-deploy` | `repo:<owner>/<repo>:ref:refs/heads/main` | push to one ECR repo, `eks:DescribeCluster`; inside the cluster: `edit` in namespace `app` only |
 | `gha-terraform` | `repo:<owner>/<repo>:environment:production` | `AdministratorAccess` (Terraform creates IAM and KMS), gated by the required reviewer |
 

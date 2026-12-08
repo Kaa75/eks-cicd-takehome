@@ -51,8 +51,9 @@ Check without AWS credentials: `terraform fmt -check -recursive && terraform ini
   Terraform 1.10+ for everyone who runs it.
 - **No hard-coded account, region or credentials**: region and repo are variables, account
   ID and partition come from data sources, CI gets credentials through GitHub OIDC.
-- **`gha-plan` is read-only** and trusted for this repository's pull requests and `main`,
-  where `terraform.yml` plans before the approval gate.
+- **`gha-plan` reads only what a plan needs** (a custom policy, not `ReadOnlyAccess`) and is
+  trusted for this repository's pull requests and `main`, where `terraform.yml` plans before
+  the approval gate. Adding a new kind of resource means adding its read actions.
 - **`gha-terraform` has AdministratorAccess**: Terraform creates IAM, KMS and EKS, so a narrow
   policy is long to write and maintain. The control is the trust policy: only jobs in the
   `production` GitHub environment (required reviewer) can assume it.
