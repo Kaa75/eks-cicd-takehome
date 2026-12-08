@@ -120,8 +120,8 @@ resource "aws_iam_role" "gha_terraform" {
 
 # ---------------------------------------------------------------------------
 # gha-plan: used for "terraform plan" on pull requests (pr.yml) and on main before the
-# approval gate (terraform.yml). Read-only: PR code is not reviewed yet, so it must not
-# be able to change anything.
+# approval gate (terraform.yml). PR code is not reviewed yet, so this role cannot change
+# anything and can read only what a plan needs.
 # ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "gha_plan_trust" {
@@ -158,19 +158,101 @@ resource "aws_iam_role" "gha_plan" {
   max_session_duration = 3600
 }
 
-# Read every resource Terraform manages (plan refreshes them). ReadOnlyAccess does not
-# include reading secret values.
-resource "aws_iam_role_policy_attachment" "gha_plan_read" {
-  role       = aws_iam_role.gha_plan.name
-  policy_arn = "arn:${local.partition}:iam::aws:policy/ReadOnlyAccess"
+# What "terraform plan" needs and nothing more: describe the resources this stack
+# manages, and read this stack's state. Deliberately not the AWS "ReadOnlyAccess" policy,
+# which would let any pull request read every S3 object, parameter, table and log in the
+# account. It fails closed: when a new kind of resource is added, plan stops with
+# AccessDenied until its read actions are listed here.
+
+data "aws_kms_alias" "state" {
+  name = "alias/${var.state_bucket_name}" # the state bucket's key, made by infra/bootstrap
 }
 
-# The state file is encrypted with KMS: allow decrypt, but only when S3 asks for it.
-data "aws_iam_policy_document" "gha_plan_state" {
+data "aws_iam_policy_document" "gha_plan" {
+  # Configuration of resources, not their contents. Most of these actions cannot be
+  # limited to particular resources, hence "*".
+  statement {
+    sid = "DescribeStackResources"
+    actions = [
+      "budgets:ListTagsForResource",
+      "budgets:ViewBudget",
+      "codebuild:BatchGetProjects",
+      "ec2:DescribeAddresses",
+      "ec2:DescribeAddressesAttribute",
+      "ec2:DescribeAvailabilityZones",
+      "ec2:DescribeFlowLogs",
+      "ec2:DescribeInstanceTypes",
+      "ec2:DescribeInternetGateways",
+      "ec2:DescribeLaunchTemplateVersions",
+      "ec2:DescribeLaunchTemplates",
+      "ec2:DescribeNatGateways",
+      "ec2:DescribeNetworkAcls",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DescribeRouteTables",
+      "ec2:DescribeSecurityGroupRules",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeTags",
+      "ec2:DescribeVpcAttribute",
+      "ec2:DescribeVpcs",
+      "ecr:DescribeRepositories",
+      "ecr:GetLifecyclePolicy",
+      "ecr:ListTagsForResource",
+      "eks:DescribeAccessEntry",
+      "eks:DescribeAddon",
+      "eks:DescribeAddonVersions",
+      "eks:DescribeCluster",
+      "eks:DescribeClusterVersions",
+      "eks:DescribeNodegroup",
+      "eks:DescribePodIdentityAssociation",
+      "eks:ListAssociatedAccessPolicies",
+      "eks:ListTagsForResource",
+      "iam:GetOpenIDConnectProvider",
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListPolicyVersions",
+      "iam:ListRolePolicies",
+      "kms:DescribeKey",
+      "kms:GetKeyPolicy",
+      "kms:GetKeyRotationStatus",
+      "kms:ListAliases",
+      "kms:ListResourceTags",
+      "logs:DescribeLogGroups",
+      "logs:ListTagsForResource",
+      "secretsmanager:DescribeSecret", # metadata only, never GetSecretValue
+      "secretsmanager:GetResourcePolicy",
+    ]
+    resources = ["*"]
+  }
+
+  # AWS publishes the recommended node AMI version here; the EKS module looks it up.
+  statement {
+    sid       = "ReadPublicNodeImageVersion"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:${local.partition}:ssm:${var.region}::parameter/aws/service/eks/optimized-ami/*"]
+  }
+
+  statement {
+    sid       = "ListStateBucket"
+    actions   = ["s3:ListBucket"]
+    resources = ["arn:${local.partition}:s3:::${var.state_bucket_name}"]
+  }
+
+  # One object: the state of this stack (the key in backend.tf).
+  statement {
+    sid       = "ReadStateFile"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:${local.partition}:s3:::${var.state_bucket_name}/eks/terraform.tfstate"]
+  }
+
+  # The state is encrypted: decrypt with that one key, and only when S3 asks for it.
   statement {
     sid       = "DecryptStateViaS3"
     actions   = ["kms:Decrypt"]
-    resources = ["*"]
+    resources = [data.aws_kms_alias.state.target_key_arn]
 
     condition {
       test     = "StringEquals"
@@ -180,10 +262,10 @@ data "aws_iam_policy_document" "gha_plan_state" {
   }
 }
 
-resource "aws_iam_role_policy" "gha_plan_state" {
-  name   = "read-state"
+resource "aws_iam_role_policy" "gha_plan" {
+  name   = "plan"
   role   = aws_iam_role.gha_plan.id
-  policy = data.aws_iam_policy_document.gha_plan_state.json
+  policy = data.aws_iam_policy_document.gha_plan.json
 }
 
 # ---------------------------------------------------------------------------

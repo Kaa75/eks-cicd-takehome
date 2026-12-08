@@ -63,7 +63,7 @@ jobs:
       # A real plan needs an AWS account: skipped in Option 2 (AWS_ENABLED unset).
       # Also skipped for PRs from forks: GitHub gives them no OIDC token.
       # See docs/aws-path.md, "Terraform plan and apply".
-      - name: AWS credentials (read-only plan role, OIDC)
+      - name: AWS credentials (plan role, OIDC)
         if: >-
           vars.AWS_ENABLED == 'true' && (github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository)
@@ -86,6 +86,7 @@ jobs:
           TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }} # a secret: logs are public
           TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD || '150' }}
           TF_VAR_codeconnection_arn: ${{ vars.CODECONNECTION_ARN }}
+          TF_VAR_state_bucket_name: ${{ vars.TF_STATE_BUCKET }}
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \

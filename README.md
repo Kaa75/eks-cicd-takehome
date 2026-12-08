@@ -193,8 +193,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 - **"`terraform plan` on pull request" needs AWS access from PRs.** PRs from forks get no
   OIDC token (GitHub does not issue one to fork PRs), so plan runs only for PRs from this
   repository. Plan output can also show resource details in the logs. Mitigations:
-  - a separate read-only role, `gha-plan`, trusted only for this repo's pull requests
-    and `main`;
+  - a separate role, `gha-plan`, trusted only for this repo's pull requests and `main`,
+    that can change nothing and reads only what a plan needs (see below);
   - `-lock=false`, since plan never writes;
   - no secret values in Terraform: the app secret's value is set outside it, so it is
     never in state or plan output.
@@ -225,7 +225,7 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | **One NAT gateway** | About half the NAT cost | Private subnets lose egress if that AZ fails |
 | **S3 native state locking** (no DynamoDB) | One fewer resource to create, pay for and secure | Needs Terraform ≥ 1.10 |
 | **Apply the approved plan file**, passed between jobs as an encrypted artifact | What is applied is exactly what the reviewer read; a stale plan fails. Encrypted because a plan holds sensitive values and artifacts of a public repo can be downloaded | One more secret (`TF_PLAN_PASSPHRASE`). "Stale" means the state changed: a change made by hand in the console is not detected |
-| **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR and `main` (read-only plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
+| **GitHub OIDC, three roles** | No AWS keys stored anywhere. `sub` claim pins each role to where it runs: PR and `main` (plan), `main` (deploy), `production` env (apply) | `gha-terraform` is admin; the control is the required reviewer |
 | **Private nodes, public API endpoint limited to given CIDRs** (`0.0.0.0/0` refused by validation), IMDSv2 hop limit 1, KMS for Secrets/ECR/logs, audit logs on | Defence in depth for the cluster | Turning the public endpoint off entirely would need a VPN for humans (CI already uses a runner in the VPC) |
 | **CodeBuild runner inside the VPC** for the EKS deploy | The runner goes to the cluster, over the private endpoint: CI never changes who may reach the API, and the deploy role gains no cluster rights | More infrastructure than opening the runner's IP for a moment. Public repo: fork workflows must need approval, or they could use the runner (aws-path.md §5) |
 | **Trivy gate on fixable CRITICAL only** (HIGH reported, not blocking) | Blocks what can be fixed now, does not block a release on CVEs with no patch | A HIGH can ship; it is visible in the log |
@@ -234,6 +234,28 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | **Rate limit at the ingress** (Traefik, 800 req/s per IP, below the measured ~1,100 max) | Excess load gets a fast 429 instead of queueing and toppling the pods. Measured: at 2,000 req/s, 0 errors/timeouts vs 36% without it | Per IP only; a wide spike needs a global limit (WAF). The number must be re-measured when the app changes |
 | **Traefik** on kind instead of ingress-nginx | ingress-nginx was retired in March 2026 (no more security fixes) | Differs from the ALB on EKS; the chart handles both |
 | **kube-prometheus-stack** for observability | One install gives Prometheus, Grafana and kube-state-metrics, and the same alert rules work on AMP later | Heavy for a laptop (Grafana needed a 512Mi limit) |
+
+### The plan role: a custom policy
+
+A pull request runs code nobody has reviewed, and that code gets the plan role's
+credentials. So the role should read as little as possible.
+
+- **Before:** the AWS managed `ReadOnlyAccess` policy, plus decrypt through S3 with any
+  key. Any pull request from a branch of this repository could read every S3 object in the
+  account, the state bucket included, as well as parameters, tables and logs.
+- **Now:** a custom policy in [infra/github-oidc.tf](infra/github-oidc.tf). Describe and
+  get actions for the resource types this stack manages, one state file, and decrypt with
+  that bucket's key only. No `GetSecretValue`.
+- **Why not a protected environment instead:** approval controls *who may start* a plan,
+  but an approved plan would still hold `ReadOnlyAccess`, and every pull request would
+  wait for a click. The custom policy limits *what can be read*, which is the actual risk.
+- **What is left:** a pull request can still read this stack's state, because a plan needs
+  it, and can describe resources of the listed types account-wide. The state holds no app
+  secret, but it does hold the budget email if one is set. Adding a required reviewer for
+  plans would close this; for a one-person repository I did not.
+- **Not tested against AWS:** the action list comes from the resources in the code. The
+  first real plan may stop with `AccessDenied` for a missing read action; the fix is to
+  add that one action.
 
 ## 6. What I would add for production (priority order)
 
@@ -274,6 +296,7 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
   ECR push, EKS deploy, Pod Identity, ALB.
 - The `deploy-eks` job and the CodeBuild runner it uses have never run: they are checked
   only as code. The one-time setup is in docs/aws-path.md §5.
+- The plan role's custom policy has never met a real plan (see section 5).
 - Not in Terraform yet: the AWS Load Balancer Controller's IAM role, and the Secrets
   Store CSI driver wiring in the chart. Both are described in aws-path.md §5 and §6.
 - NetworkPolicy is not enforced on my laptop (kindnet on the WSL2 5.15 kernel). It is
@@ -296,7 +319,8 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
   - Not done: the app does not read from Secrets Manager yet. The CSI driver wiring is
     described in [docs/aws-path.md §6](docs/aws-path.md#6-app-secret-from-secrets-manager-via-eks-pod-identity).
 
-**Time spent: about 5 h 45 min**, from the session log and commit times (installing tools is not counted):
+**Time spent: about 5 h 45 min before submitting**, plus about 45 min on the review
+feedback afterwards, from the session log and commit times (installing tools is not counted):
 
 | Block | Time |
 |---|---|
@@ -306,3 +330,4 @@ Where the brief was open, or where a strict reading would hurt, this is what I a
 | Observability (Prometheus, Grafana, alerts) and stress tests | 1:15 |
 | Docs (README, architecture, AWS path) | 0:45 |
 | After the core: breakpoint and overload tests, rate limit, dependency pin fix | 1:00 |
+| After review: saved plan, narrower plan role, EKS deploy job and runner, EKS values check | 0:45 |
